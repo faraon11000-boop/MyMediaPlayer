@@ -54,7 +54,7 @@ fun MainScreen(
         }
     }
 
-    val folderMap = remember(allMedia) {
+    val folderMap: Map<String, List<MediaItemModel>> = remember(allMedia) {
         allMedia.groupBy { it.folderName }
     }
 
@@ -63,6 +63,10 @@ fun MainScreen(
         exoPlayer.setMediaItem(MediaItem.fromUri(item.uri))
         exoPlayer.prepare()
         exoPlayer.play()
+    }
+
+    val toggleFavorite: (Long) -> Unit = { id ->
+        favoriteIds = if (id in favoriteIds) favoriteIds - id else favoriteIds + id
     }
 
     Scaffold(
@@ -203,15 +207,13 @@ fun MainScreen(
                     items = allMedia,
                     favoriteIds = favoriteIds,
                     onPlay = ::playMedia,
-                    onToggleFavorite = { id ->
-                        favoriteIds = if (id in favoriteIds) favoriteIds - id else favoriteIds + id
-                    }
+                    onToggleFavorite = toggleFavorite
                 )
 
                 1 -> {
                     val activeFolder = selectedFolder
                     if (activeFolder == null) {
-                        val folders = folderMap.keys.toList()
+                        val folders: List<String> = folderMap.keys.toList()
                         LazyColumn(modifier = Modifier.fillMaxSize()) {
                             items(folders) { folder ->
                                 val count = folderMap[folder]?.size ?: 0
@@ -226,26 +228,23 @@ fun MainScreen(
                             }
                         }
                     } else {
+                        val folderItems: List<MediaItemModel> = folderMap[activeFolder] ?: emptyList()
                         MediaListContent(
-                            items = folderMap[activeFolder].orEmpty(),
+                            items = folderItems,
                             favoriteIds = favoriteIds,
                             onPlay = ::playMedia,
-                            onToggleFavorite = { id ->
-                                favoriteIds = if (id in favoriteIds) favoriteIds - id else favoriteIds + id
-                            }
+                            onToggleFavorite = toggleFavorite
                         )
                     }
                 }
 
                 2 -> {
-                    val favItems = allMedia.filter { it.id in favoriteIds }
+                    val favItems: List<MediaItemModel> = allMedia.filter { item -> item.id in favoriteIds }
                     MediaListContent(
                         items = favItems,
                         favoriteIds = favoriteIds,
                         onPlay = ::playMedia,
-                        onToggleFavorite = { id ->
-                            favoriteIds = if (id in favoriteIds) favoriteIds - id else favoriteIds + id
-                        }
+                        onToggleFavorite = toggleFavorite
                     )
                 }
             }
@@ -268,7 +267,10 @@ private fun MediaListContent(
     }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(items, key = { it.id }) { item ->
+        items(
+            items = items,
+            key = { item: MediaItemModel -> item.id }
+        ) { item: MediaItemModel ->
             val isFav = item.id in favoriteIds
             ListItem(
                 headlineContent = {
