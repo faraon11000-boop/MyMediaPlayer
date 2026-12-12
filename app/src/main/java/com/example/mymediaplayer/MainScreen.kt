@@ -292,7 +292,7 @@ private fun MediaListContent(
                     )
                 },
                 trailingContent = {
-                    IconButton(onClick = { onToggleFavorite(item.id) }) {
+                    IconButton(onClick = { onToggleFavorite(item.isVideo) }) {
                         Icon(
                             imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = "المفضلة",
