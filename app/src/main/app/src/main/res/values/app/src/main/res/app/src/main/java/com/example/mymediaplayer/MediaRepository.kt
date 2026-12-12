@@ -55,3 +55,14 @@ class MediaRepository(private val context: Context) {
         return allMedia.groupBy { it.folderName }
     }
 }
+package com.example.mymediaplayer
+
+import android.net.Uri
+
+data class MediaItemModel(
+    val id: Long,
+    val title: String,
+    val folderName: String,
+    val uri: Uri,
+    val isVideo: Boolean
+)
