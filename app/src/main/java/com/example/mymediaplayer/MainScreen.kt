@@ -44,6 +44,8 @@ import kotlinx.coroutines.withContext
 fun MainScreen(
     allMedia: List<MediaItemModel>,
     exoPlayer: ExoPlayer,
+    boostPercent: Int,
+    onBoostPercentChange: (Int) -> Unit,
     onRequestPermission: () -> Unit
 ) {
     val context = LocalContext.current
@@ -90,8 +92,15 @@ fun MainScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color(0xCC091D38),
+                    titleContentColor = Color(0xFFF1F5F9),
+                    navigationIconContentColor = Color(0xFF7DD3FC),
+                    actionIconContentColor = Color(0xFF7DD3FC)
+                ),
                 title = {
                     Text(
                         text = if (selectedFolder != null && selectedTab == 1) selectedFolder!! else "مشغل الوسائط",
@@ -120,6 +129,8 @@ fun MainScreen(
             Column {
                 currentMedia?.let { activeItem ->
                     Surface(
+                        color = Color(0xF00B2242),
+                        contentColor = Color(0xFFF1F5F9),
                         tonalElevation = 4.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -146,7 +157,8 @@ fun MainScreen(
                                 if (activeItem.isVideo) {
                                     Icon(
                                         imageVector = Icons.Default.VideoFile,
-                                        contentDescription = null
+                                        contentDescription = null,
+                                        tint = Color(0xFF7DD3FC)
                                     )
                                 } else {
                                     SongArtworkView(
@@ -165,14 +177,51 @@ fun MainScreen(
                                     fontWeight = FontWeight.Medium
                                 )
                                 IconButton(onClick = { showLyrics = !showLyrics }) {
-                                    Icon(Icons.Default.QueueMusic, contentDescription = "الكلمات")
+                                    Icon(
+                                        Icons.Default.QueueMusic,
+                                        contentDescription = "الكلمات",
+                                        tint = if (showLyrics) Color(0xFF38BDF8) else Color(0xFF94A3B8)
+                                    )
                                 }
                                 IconButton(onClick = {
                                     if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                                 }) {
                                     Icon(
                                         imageVector = if (exoPlayer.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = "تشغيل/إيقاف"
+                                        contentDescription = "تشغيل/إيقاف",
+                                        tint = Color(0xFF38BDF8)
+                                    )
+                                }
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp)
+                            ) {
+                                Text(
+                                    text = "تضخيم: ${boostPercent}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (boostPercent > 100) Color(0xFF38BDF8) else Color(0xFFCBD5E1)
+                                )
+                                Slider(
+                                    value = boostPercent.toFloat(),
+                                    onValueChange = { onBoostPercentChange(it.toInt()) },
+                                    valueRange = 100f..300f,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(horizontal = 8.dp)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        onBoostPercentChange(if (boostPercent == 300) 100 else 300)
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (boostPercent == 300) "100%" else "300%",
+                                        color = Color(0xFF7DD3FC),
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
@@ -190,7 +239,7 @@ fun MainScreen(
                                             text = line.text,
                                             style = if (isCurrent) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall,
                                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (isCurrent) Color(0xFF38BDF8) else Color(0xFFCBD5E1),
                                             modifier = Modifier.padding(vertical = 2.dp)
                                         )
                                     }
@@ -200,7 +249,10 @@ fun MainScreen(
                     }
                 }
 
-                NavigationBar {
+                NavigationBar(
+                    containerColor = Color(0xF0081A33),
+                    contentColor = Color(0xFFE2E8F0)
+                ) {
                     NavigationBarItem(
                         selected = selectedTab == 0,
                         onClick = {
@@ -251,13 +303,20 @@ fun MainScreen(
                             items(folders) { folder ->
                                 val count = folderMap[folder]?.size ?: 0
                                 ListItem(
+                                    colors = ListItemDefaults.colors(
+                                        containerColor = Color(0x990E2747),
+                                        headlineColor = Color(0xFFF8FAFC),
+                                        supportingColor = Color(0xFF94A3B8),
+                                        leadingIconColor = Color(0xFF38BDF8),
+                                        trailingIconColor = Color(0xFF94A3B8)
+                                    ),
                                     headlineContent = { Text(folder, fontWeight = FontWeight.SemiBold) },
                                     supportingContent = { Text("$count ملف") },
                                     leadingContent = { Icon(Icons.Default.Folder, contentDescription = null) },
                                     trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                                     modifier = Modifier.clickable { selectedFolder = folder }
                                 )
-                                HorizontalDivider()
+                                HorizontalDivider(color = Color(0x2238BDF8))
                             }
                         }
                     } else {
@@ -297,7 +356,7 @@ private fun MediaListContent(
 ) {
     if (items.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("لا توجد ملفات لعرضها")
+            Text("لا توجد ملفات لعرضها", color = Color(0xFFCBD5E1))
         }
         return
     }
@@ -309,6 +368,12 @@ private fun MediaListContent(
         ) { item: MediaItemModel ->
             val isFav = item.id in favoriteIds
             ListItem(
+                colors = ListItemDefaults.colors(
+                    containerColor = Color(0x990E2747),
+                    headlineColor = Color(0xFFF8FAFC),
+                    supportingColor = Color(0xFF94A3B8),
+                    leadingIconColor = Color(0xFF7DD3FC)
+                ),
                 headlineContent = {
                     Text(
                         text = item.title,
@@ -343,331 +408,13 @@ private fun MediaListContent(
                         Icon(
                             imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                             contentDescription = "المفضلة",
-                            tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (isFav) Color(0xFF38BDF8) else Color(0xFF94A3B8)
                         )
                     }
                 },
                 modifier = Modifier.clickable { onPlay(item) }
             )
-            HorizontalDivider()
-        }
-    }
-}
-
-private val artworkCache = mutableMapOf<String, ImageBitmap?>()
-
-suspend fun loadEmbeddedArtwork(context: Context, uri: Uri): ImageBitmap? {
-    val key = uri.toString()
-    if (artworkCache.containsKey(key)) {
-        return artworkCache[key]
-    }
-    return withContext(Dispatchers.IO) {
-        val retriever = MediaMetadataRetriever()
-        try {
-            retriever.setDataSource(context, uri)
-            val bytes = retriever.embeddedPicture
-            val bitmap = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-            val imageBitmap = bitmap?.asImageBitmap()
-            artworkCache[key] = imageBitmap
-            imageBitmap
-        } catch (_: Exception) {
-            artworkCache[key] = null
-            null
-        } finally {
-            try {
-                retriever.release()
-            } catch (_: Exception) {
-            }
-        }
-    }
-}
-
-@Composable
-fun SongArtworkView(
-    context: Context,
-    uri: Uri,
-    size: Dp = 56.dp,
-    cornerRadius: Dp = 12.dp
-) {
-    var artwork by remember(uri) { mutableStateOf(artworkCache[uri.toString()]) }
-
-    LaunchedEffect(uri) {
-        if (artwork == null && !artworkCache.containsKey(uri.toString())) {
-            artwork = loadEmbeddedArtwork(context, uri)
-        }
-    }
-
-    val shape = RoundedCornerShape(cornerRadius)
-    if (artwork != null) {
-        Image(
-            bitmap = artwork!!,
-            contentDescription = "صورة الألبوم",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(size)
-                .clip(shape)
-        )
-    } else {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(size)
-                .clip(shape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF133B6E), Color(0xFF0A1F3D))
-                    )
-                )
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.MusicNote,
-                contentDescription = null,
-                tint = Color(0xFF7DD3FC),
-                modifier = Modifier.size(size * 0.5f)
-            )
-        }
-    }
-}
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (selectedFolder != null && selectedTab == 1) selectedFolder!! else "مشغل الوسائط",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                navigationIcon = {
-                    if (selectedFolder != null && selectedTab == 1) {
-                        IconButton(onClick = { selectedFolder = null }) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "رجوع"
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onRequestPermission) {
-                        Icon(Icons.Default.Refresh, contentDescription = "تحديث الملفات")
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            Column {
-                currentMedia?.let { activeItem ->
-                    Surface(
-                        tonalElevation = 4.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(8.dp)) {
-                            if (activeItem.isVideo) {
-                                AndroidView(
-                                    factory = { ctx ->
-                                        PlayerView(ctx).apply {
-                                            player = exoPlayer
-                                            useController = true
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(190.dp)
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(
-                                    imageVector = if (activeItem.isVideo) Icons.Default.VideoFile else Icons.Default.MusicNote,
-                                    contentDescription = null
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = activeItem.title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f),
-                                    fontWeight = FontWeight.Medium
-                                )
-                                IconButton(onClick = { showLyrics = !showLyrics }) {
-                                    Icon(Icons.Default.QueueMusic, contentDescription = "الكلمات")
-                                }
-                                IconButton(onClick = {
-                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                }) {
-                                    Icon(
-                                        imageVector = if (exoPlayer.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = "تشغيل/إيقاف"
-                                    )
-                                }
-                            }
-
-                            if (!activeItem.isVideo && showLyrics) {
-                                LazyColumn(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(95.dp)
-                                        .padding(horizontal = 8.dp)
-                                ) {
-                                    itemsIndexed(parsedLyrics) { index, line ->
-                                        val isCurrent = index == activeLineIndex
-                                        Text(
-                                            text = line.text,
-                                            style = if (isCurrent) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodySmall,
-                                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = selectedTab == 0,
-                        onClick = {
-                            selectedTab = 0
-                            selectedFolder = null
-                        },
-                        icon = { Icon(Icons.Default.LibraryMusic, contentDescription = null) },
-                        label = { Text("الكل") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                        label = { Text("المجلدات") }
-                    )
-                    NavigationBarItem(
-                        selected = selectedTab == 2,
-                        onClick = {
-                            selectedTab = 2
-                            selectedFolder = null
-                        },
-                        icon = { Icon(Icons.Default.Favorite, contentDescription = null) },
-                        label = { Text("المفضلة") }
-                    )
-                }
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            when (selectedTab) {
-                0 -> MediaListContent(
-                    items = allMedia,
-                    favoriteIds = favoriteIds,
-                    onPlay = ::playMedia,
-                    onToggleFavorite = toggleFavorite
-                )
-
-                1 -> {
-                    val activeFolder = selectedFolder
-                    if (activeFolder == null) {
-                        val folders: List<String> = folderMap.keys.toList()
-                        LazyColumn(modifier = Modifier.fillMaxSize()) {
-                            items(folders) { folder ->
-                                val count = folderMap[folder]?.size ?: 0
-                                ListItem(
-                                    headlineContent = { Text(folder, fontWeight = FontWeight.SemiBold) },
-                                    supportingContent = { Text("$count ملف") },
-                                    leadingContent = { Icon(Icons.Default.Folder, contentDescription = null) },
-                                    trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
-                                    modifier = Modifier.clickable { selectedFolder = folder }
-                                )
-                                HorizontalDivider()
-                            }
-                        }
-                    } else {
-                        val folderItems: List<MediaItemModel> = folderMap[activeFolder] ?: emptyList()
-                        MediaListContent(
-                            items = folderItems,
-                            favoriteIds = favoriteIds,
-                            onPlay = ::playMedia,
-                            onToggleFavorite = toggleFavorite
-                        )
-                    }
-                }
-
-                2 -> {
-                    val favItems: List<MediaItemModel> = allMedia.filter { item -> item.id in favoriteIds }
-                    MediaListContent(
-                        items = favItems,
-                        favoriteIds = favoriteIds,
-                        onPlay = ::playMedia,
-                        onToggleFavorite = toggleFavorite
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MediaListContent(
-    items: List<MediaItemModel>,
-    favoriteIds: Set<Long>,
-    onPlay: (MediaItemModel) -> Unit,
-    onToggleFavorite: (Long) -> Unit
-) {
-    if (items.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("لا توجد ملفات لعرضها")
-        }
-        return
-    }
-
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        items(
-            items = items,
-            key = { item: MediaItemModel -> item.id }
-        ) { item: MediaItemModel ->
-            val isFav = item.id in favoriteIds
-            ListItem(
-                headlineContent = {
-                    Text(
-                        text = item.title,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                supportingContent = {
-                    Text(
-                        text = "${item.folderName} • ${if (item.isVideo) "فيديو" else "صوت"}",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                leadingContent = {
-                    Icon(
-                        imageVector = if (item.isVideo) Icons.Default.VideoFile else Icons.Default.AudioFile,
-                        contentDescription = null
-                    )
-                },
-                trailingContent = {
-                    IconButton(onClick = { onToggleFavorite(item.id) }) {
-                        Icon(
-                            imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                            contentDescription = "المفضلة",
-                            tint = if (isFav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                modifier = Modifier.clickable { onPlay(item) }
-            )
-            HorizontalDivider()
+            HorizontalDivider(color = Color(0x2238BDF8))
         }
     }
 }
