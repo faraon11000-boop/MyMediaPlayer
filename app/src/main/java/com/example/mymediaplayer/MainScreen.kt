@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -82,7 +83,10 @@ fun MainScreen(
                 navigationIcon = {
                     if (selectedFolder != null && selectedTab == 1) {
                         IconButton(onClick = { selectedFolder = null }) {
-                            Icon(Icons.Default.ArrowBack, contentDescription = "رجوع")
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "رجوع"
+                            )
                         }
                     }
                 },
@@ -133,7 +137,7 @@ fun MainScreen(
                                     fontWeight = FontWeight.Medium
                                 )
                                 IconButton(onClick = { showLyrics = !showLyrics }) {
-                                    Icon(Icons.Default.Lyrics, contentDescription = "الكلمات")
+                                    Icon(Icons.Default.QueueMusic, contentDescription = "الكلمات")
                                 }
                                 IconButton(onClick = {
                                     if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
