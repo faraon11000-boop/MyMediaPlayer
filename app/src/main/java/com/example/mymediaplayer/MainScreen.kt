@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +54,8 @@ fun MainScreen(
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var favoriteIds by remember { mutableStateOf(setOf<Long>()) }
     var currentMedia by remember { mutableStateOf<MediaItemModel?>(null) }
+    var showFullPlayerScreen by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(exoPlayer.isPlaying) }
     var showLyrics by remember { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
 
@@ -69,9 +72,54 @@ fun MainScreen(
         LyricsParser.getCurrentLineIndex(parsedLyrics, currentPositionMs)
     }
 
-    LaunchedEffect(exoPlayer) {
+    DisposableEffect(exoPlayer) {
+        val syncFromPlayer = {
+            isPlaying = exoPlayer.isPlaying
+            val activeUri = exoPlayer.currentMediaItem?.localConfiguration?.uri
+            if (activeUri != null) {
+                val matched = allMedia.find { it.uri == activeUri }
+                if (matched != null) {
+                    currentMedia = matched
+                }
+            } else if (exoPlayer.playbackState == Player.STATE_IDLE) {
+                isPlaying = false
+            }
+        }
+
+        syncFromPlayer()
+
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                syncFromPlayer()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                syncFromPlayer()
+            }
+        }
+
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+        }
+    }
+
+    LaunchedEffect(allMedia, exoPlayer) {
+        isPlaying = exoPlayer.isPlaying
+        val activeUri = exoPlayer.currentMediaItem?.localConfiguration?.uri
+        if (activeUri != null && currentMedia == null) {
+            currentMedia = allMedia.find { it.uri == activeUri }
+        }
+    }
+
+    LaunchedEffect(exoPlayer, isPlaying) {
         while (true) {
             currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            isPlaying = exoPlayer.isPlaying
             delay(250L)
         }
     }
@@ -80,15 +128,83 @@ fun MainScreen(
         allMedia.groupBy { it.folderName }
     }
 
+    fun togglePlayPause() {
+        if (exoPlayer.playbackState == Player.STATE_IDLE || exoPlayer.mediaItemCount == 0) {
+            currentMedia?.let { item ->
+                exoPlayer.setMediaItem(MediaItem.fromUri(item.uri))
+                exoPlayer.prepare()
+                exoPlayer.playWhenReady = true
+                exoPlayer.play()
+            }
+            return
+        }
+
+        if (exoPlayer.isPlaying) {
+            exoPlayer.pause()
+            isPlaying = false
+        } else {
+            if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                exoPlayer.seekTo(0L)
+            }
+            exoPlayer.playWhenReady = true
+            exoPlayer.play()
+            isPlaying = true
+        }
+    }
+
+    fun stopAndDismissPlayer() {
+        exoPlayer.playWhenReady = false
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        isPlaying = false
+        currentMedia = null
+        showFullPlayerScreen = false
+    }
+
     fun playMedia(item: MediaItemModel) {
+        val activeUri = exoPlayer.currentMediaItem?.localConfiguration?.uri
+        val isSameItem = currentMedia?.uri == item.uri || activeUri == item.uri
+
         currentMedia = item
+
+        if (!item.isVideo) {
+            showFullPlayerScreen = true
+        }
+
+        if (isSameItem && exoPlayer.playbackState != Player.STATE_IDLE && exoPlayer.mediaItemCount > 0) {
+            if (!exoPlayer.isPlaying) {
+                togglePlayPause()
+            }
+            return
+        }
+
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
         exoPlayer.setMediaItem(MediaItem.fromUri(item.uri))
         exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
         exoPlayer.play()
+        isPlaying = true
     }
 
     val toggleFavorite: (Long) -> Unit = { id ->
         favoriteIds = if (id in favoriteIds) favoriteIds - id else favoriteIds + id
+    }
+
+    val activeForFullScreen = currentMedia
+    if (showFullPlayerScreen && activeForFullScreen != null && !activeForFullScreen.isVideo) {
+        FullPlayerScreen(
+            item = activeForFullScreen,
+            exoPlayer = exoPlayer,
+            isPlaying = isPlaying,
+            currentPositionMs = currentPositionMs,
+            boostPercent = boostPercent,
+            onBoostPercentChange = onBoostPercentChange,
+            onTogglePlayPause = ::togglePlayPause,
+            onClosePlayer = ::stopAndDismissPlayer,
+            onBackToList = { showFullPlayerScreen = false }
+        )
+        return
     }
 
     Scaffold(
@@ -143,6 +259,9 @@ fun MainScreen(
                                             useController = true
                                         }
                                     },
+                                    update = { playerView ->
+                                        playerView.player = exoPlayer
+                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(190.dp)
@@ -152,7 +271,13 @@ fun MainScreen(
 
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (!activeItem.isVideo) {
+                                            showFullPlayerScreen = true
+                                        }
+                                    }
                             ) {
                                 if (activeItem.isVideo) {
                                     Icon(
@@ -183,13 +308,18 @@ fun MainScreen(
                                         tint = if (showLyrics) Color(0xFF38BDF8) else Color(0xFF94A3B8)
                                     )
                                 }
-                                IconButton(onClick = {
-                                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                }) {
+                                IconButton(onClick = { togglePlayPause() }) {
                                     Icon(
-                                        imageVector = if (exoPlayer.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                         contentDescription = "تشغيل/إيقاف",
                                         tint = Color(0xFF38BDF8)
+                                    )
+                                }
+                                IconButton(onClick = { stopAndDismissPlayer() }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "إيقاف وإغلاق المشغل",
+                                        tint = Color(0xFFF87171)
                                     )
                                 }
                             }
