@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,20 +45,31 @@ import kotlinx.coroutines.withContext
 @Composable
 fun MainScreen(
     allMedia: List<MediaItemModel>,
+    externalItem: MediaItemModel?,
     exoPlayer: ExoPlayer,
     boostPercent: Int,
     onBoostPercentChange: (Int) -> Unit,
     onRequestPermission: () -> Unit
 ) {
     val context = LocalContext.current
-    var selectedTab by remember { mutableIntStateOf(0) }
-    var selectedFolder by remember { mutableStateOf<String?>(null) }
-    var favoriteIds by remember { mutableStateOf(setOf<Long>()) }
-    var currentMedia by remember { mutableStateOf<MediaItemModel?>(null) }
-    var showFullPlayerScreen by remember { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    var favoriteIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
+    var currentMedia by remember { mutableStateOf<MediaItemModel?>(externalItem) }
+    var showFullPlayerScreen by rememberSaveable { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(exoPlayer.isPlaying) }
-    var showLyrics by remember { mutableStateOf(true) }
+    var showLyrics by rememberSaveable { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(externalItem) {
+        if (externalItem != null) {
+            currentMedia = externalItem
+            isPlaying = true
+            if (!externalItem.isVideo) {
+                showFullPlayerScreen = true
+            }
+        }
+    }
 
     val sampleLrc = remember {
         """
@@ -78,6 +90,7 @@ fun MainScreen(
             val activeUri = exoPlayer.currentMediaItem?.localConfiguration?.uri
             if (activeUri != null) {
                 val matched = allMedia.find { it.uri == activeUri }
+                    ?: currentMedia?.takeIf { it.uri == activeUri }
                 if (matched != null) {
                     currentMedia = matched
                 }
@@ -161,13 +174,13 @@ fun MainScreen(
         showFullPlayerScreen = false
     }
 
-    fun playMedia(item: MediaItemModel) {
+    fun playMedia(item: MediaItemModel, openFullForAudio: Boolean = true) {
         val activeUri = exoPlayer.currentMediaItem?.localConfiguration?.uri
         val isSameItem = currentMedia?.uri == item.uri || activeUri == item.uri
 
         currentMedia = item
 
-        if (!item.isVideo) {
+        if (!item.isVideo && openFullForAudio) {
             showFullPlayerScreen = true
         }
 
@@ -187,6 +200,27 @@ fun MainScreen(
         isPlaying = true
     }
 
+    val navigationQueue: List<MediaItemModel> = remember(selectedTab, selectedFolder, allMedia, folderMap, favoriteIds) {
+        when (selectedTab) {
+            1 -> if (selectedFolder != null) folderMap[selectedFolder].orEmpty() else allMedia
+            2 -> allMedia.filter { it.id in favoriteIds }
+            else -> allMedia
+        }
+    }
+
+    fun stepMedia(offset: Int) {
+        if (navigationQueue.isEmpty()) return
+        val current = currentMedia
+        val currentIdx = current?.let { c -> navigationQueue.indexOfFirst { it.uri == c.uri } } ?: -1
+        val nextIdx = if (currentIdx < 0) {
+            0
+        } else {
+            (currentIdx + offset + navigationQueue.size) % navigationQueue.size
+        }
+        val target = navigationQueue[nextIdx]
+        playMedia(target, openFullForAudio = showFullPlayerScreen)
+    }
+
     val toggleFavorite: (Long) -> Unit = { id ->
         favoriteIds = if (id in favoriteIds) favoriteIds - id else favoriteIds + id
     }
@@ -201,6 +235,8 @@ fun MainScreen(
             boostPercent = boostPercent,
             onBoostPercentChange = onBoostPercentChange,
             onTogglePlayPause = ::togglePlayPause,
+            onPlayPrevious = { stepMedia(-1) },
+            onPlayNext = { stepMedia(1) },
             onClosePlayer = ::stopAndDismissPlayer,
             onBackToList = { showFullPlayerScreen = false }
         )
@@ -301,11 +337,11 @@ fun MainScreen(
                                     modifier = Modifier.weight(1f),
                                     fontWeight = FontWeight.Medium
                                 )
-                                IconButton(onClick = { showLyrics = !showLyrics }) {
+                                IconButton(onClick = { stepMedia(-1) }) {
                                     Icon(
-                                        Icons.Default.QueueMusic,
-                                        contentDescription = "الكلمات",
-                                        tint = if (showLyrics) Color(0xFF38BDF8) else Color(0xFF94A3B8)
+                                        imageVector = Icons.Default.SkipPrevious,
+                                        contentDescription = "السابق",
+                                        tint = Color(0xFF7DD3FC)
                                     )
                                 }
                                 IconButton(onClick = { togglePlayPause() }) {
@@ -313,6 +349,13 @@ fun MainScreen(
                                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                         contentDescription = "تشغيل/إيقاف",
                                         tint = Color(0xFF38BDF8)
+                                    )
+                                }
+                                IconButton(onClick = { stepMedia(1) }) {
+                                    Icon(
+                                        imageVector = Icons.Default.SkipNext,
+                                        contentDescription = "التالي",
+                                        tint = Color(0xFF7DD3FC)
                                     )
                                 }
                                 IconButton(onClick = { stopAndDismissPlayer() }) {
@@ -352,6 +395,13 @@ fun MainScreen(
                                         text = if (boostPercent == 300) "100%" else "300%",
                                         color = Color(0xFF7DD3FC),
                                         fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                IconButton(onClick = { showLyrics = !showLyrics }) {
+                                    Icon(
+                                        Icons.Default.QueueMusic,
+                                        contentDescription = "الكلمات",
+                                        tint = if (showLyrics) Color(0xFF38BDF8) else Color(0xFF94A3B8)
                                     )
                                 }
                             }
@@ -421,7 +471,7 @@ fun MainScreen(
                     context = context,
                     items = allMedia,
                     favoriteIds = favoriteIds,
-                    onPlay = ::playMedia,
+                    onPlay = { playMedia(it, openFullForAudio = true) },
                     onToggleFavorite = toggleFavorite
                 )
 
@@ -455,7 +505,7 @@ fun MainScreen(
                             context = context,
                             items = folderItems,
                             favoriteIds = favoriteIds,
-                            onPlay = ::playMedia,
+                            onPlay = { playMedia(it, openFullForAudio = true) },
                             onToggleFavorite = toggleFavorite
                         )
                     }
@@ -467,7 +517,7 @@ fun MainScreen(
                         context = context,
                         items = favItems,
                         favoriteIds = favoriteIds,
-                        onPlay = ::playMedia,
+                        onPlay = { playMedia(it, openFullForAudio = true) },
                         onToggleFavorite = toggleFavorite
                     )
                 }
