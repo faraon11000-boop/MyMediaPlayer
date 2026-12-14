@@ -1,8 +1,10 @@
 package com.example.mymediaplayer
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -22,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 
@@ -69,6 +72,7 @@ class MainActivity : ComponentActivity() {
 
     private var mediaItemsState by mutableStateOf<List<MediaItemModel>>(emptyList())
     private var boostPercentState by mutableIntStateOf(100)
+    private var externalMediaState by mutableStateOf<MediaItemModel?>(null)
     private var exoPlayerInstance: ExoPlayer? = null
     private val audioBoostController = AudioBoostController()
 
@@ -76,6 +80,7 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _: Map<String, Boolean> ->
         refreshMedia()
+        handleIncomingIntent(intent)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -92,6 +97,7 @@ class MainActivity : ComponentActivity() {
         exoPlayerInstance = player
 
         refreshMedia()
+        handleIncomingIntent(intent)
 
         setContent {
             val bgGradient = Brush.verticalGradient(
@@ -127,6 +133,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 MainScreen(
                     allMedia = mediaItemsState,
+                    externalItem = externalMediaState,
                     exoPlayer = player,
                     boostPercent = boostPercentState,
                     onBoostPercentChange = { newBoost: Int ->
@@ -137,6 +144,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onStart() {
@@ -150,6 +163,34 @@ class MainActivity : ComponentActivity() {
         exoPlayerInstance?.release()
         exoPlayerInstance = null
         super.onDestroy()
+    }
+
+    private fun handleIncomingIntent(incomingIntent: Intent?) {
+        if (incomingIntent?.action != Intent.ACTION_VIEW) return
+        val uri: Uri = incomingIntent.data ?: return
+        val mimeType = incomingIntent.type ?: contentResolver.getType(uri) ?: ""
+        val isVideo = mimeType.startsWith("video/", ignoreCase = true) ||
+            uri.toString().matches(Regex(".*\\.(mp4|mkv|avi|mov|webm|3gp)(\\?.*)?$", RegexOption.IGNORE_CASE))
+
+        val matchedExisting = mediaItemsState.find { it.uri == uri }
+        val item = matchedExisting ?: MediaItemModel(
+            id = uri.toString().hashCode().toLong(),
+            title = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "ملف وسائط",
+            uri = uri,
+            folderName = "ملف خارجي",
+            durationMs = 0L,
+            isVideo = isVideo
+        )
+
+        externalMediaState = item
+        exoPlayerInstance?.let { player ->
+            player.stop()
+            player.clearMediaItems()
+            player.setMediaItem(MediaItem.fromUri(uri))
+            player.prepare()
+            player.playWhenReady = true
+            player.play()
+        }
     }
 
     private fun refreshMedia() {
