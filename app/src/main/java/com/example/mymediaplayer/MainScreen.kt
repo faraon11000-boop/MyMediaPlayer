@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -332,20 +333,13 @@ fun MainScreen(
                                     .fillMaxWidth()
                                     .clickable { showFullPlayerScreen = true }
                             ) {
-                                if (activeItem.isVideo) {
-                                    Icon(
-                                        imageVector = Icons.Default.VideoFile,
-                                        contentDescription = null,
-                                        tint = Color(0xFF7DD3FC)
-                                    )
-                                } else {
-                                    SongArtworkView(
-                                        context = context,
-                                        uri = activeItem.uri,
-                                        size = 44.dp,
-                                        cornerRadius = 10.dp
-                                    )
-                                }
+                                SongArtworkView(
+                                    context = context,
+                                    uri = activeItem.uri,
+                                    size = 44.dp,
+                                    cornerRadius = 10.dp,
+                                    isVideo = activeItem.isVideo
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
                                     text = activeItem.title,
@@ -605,19 +599,13 @@ private fun MediaListContent(
                     )
                 },
                 leadingContent = {
-                    if (item.isVideo) {
-                        Icon(
-                            imageVector = Icons.Default.VideoFile,
-                            contentDescription = null
-                        )
-                    } else {
-                        SongArtworkView(
-                            context = context,
-                            uri = item.uri,
-                            size = 48.dp,
-                            cornerRadius = 10.dp
-                        )
-                    }
+                    SongArtworkView(
+                        context = context,
+                        uri = item.uri,
+                        size = 56.dp,
+                        cornerRadius = 10.dp,
+                        isVideo = item.isVideo
+                    )
                 },
                 trailingContent = {
                     IconButton(onClick = { onToggleFavorite(item.id) }) {
@@ -637,8 +625,12 @@ private fun MediaListContent(
 
 private val artworkCache = mutableMapOf<String, ImageBitmap?>()
 
-suspend fun loadEmbeddedArtwork(context: Context, uri: Uri): ImageBitmap? {
-    val key = uri.toString()
+suspend fun loadEmbeddedArtwork(
+    context: Context,
+    uri: Uri,
+    isVideo: Boolean = false
+): ImageBitmap? {
+    val key = "${if (isVideo) "vid" else "aud"}_$uri"
     if (artworkCache.containsKey(key)) {
         return artworkCache[key]
     }
@@ -646,8 +638,13 @@ suspend fun loadEmbeddedArtwork(context: Context, uri: Uri): ImageBitmap? {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, uri)
-            val bytes = retriever.embeddedPicture
-            val bitmap = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            val bitmap = if (isVideo) {
+                retriever.getFrameAtTime(2_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?: retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } else {
+                val bytes = retriever.embeddedPicture
+                bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+            }
             val imageBitmap = bitmap?.asImageBitmap()
             artworkCache[key] = imageBitmap
             imageBitmap
@@ -669,13 +666,15 @@ fun SongArtworkView(
     uri: Uri,
     size: Dp = 56.dp,
     cornerRadius: Dp = 12.dp,
-    fullWidth: Boolean = false
+    fullWidth: Boolean = false,
+    isVideo: Boolean = false
 ) {
-    var artwork by remember(uri) { mutableStateOf(artworkCache[uri.toString()]) }
+    val cacheKey = "${if (isVideo) "vid" else "aud"}_$uri"
+    var artwork by remember(cacheKey) { mutableStateOf(artworkCache[cacheKey]) }
 
-    LaunchedEffect(uri) {
-        if (artwork == null && !artworkCache.containsKey(uri.toString())) {
-            artwork = loadEmbeddedArtwork(context, uri)
+    LaunchedEffect(cacheKey) {
+        if (artwork == null && !artworkCache.containsKey(cacheKey)) {
+            artwork = loadEmbeddedArtwork(context, uri, isVideo = isVideo)
         }
     }
 
@@ -694,7 +693,7 @@ fun SongArtworkView(
     if (artwork != null) {
         Image(
             bitmap = artwork!!,
-            contentDescription = "صورة الألبوم",
+            contentDescription = if (isVideo) "صورة الفيديو" else "صورة الألبوم",
             contentScale = ContentScale.Crop,
             modifier = boxModifier
         )
@@ -708,7 +707,7 @@ fun SongArtworkView(
             )
         ) {
             Icon(
-                imageVector = Icons.Rounded.MusicNote,
+                imageVector = if (isVideo) Icons.Rounded.Videocam else Icons.Rounded.MusicNote,
                 contentDescription = null,
                 tint = Color(0xFF7DD3FC),
                 modifier = Modifier.size(size * 0.5f)
