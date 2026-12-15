@@ -93,6 +93,8 @@ class MainActivity : ComponentActivity() {
                 .build()
             setAudioAttributes(attrs, true)
             setHandleAudioBecomingNoisy(true)
+            // الحفاظ على مسار الاستريو الكامل دون دمج قنوات اليمين واليسار في أحادي
+            skipSilenceEnabled = false
         }
         exoPlayerInstance = player
 
