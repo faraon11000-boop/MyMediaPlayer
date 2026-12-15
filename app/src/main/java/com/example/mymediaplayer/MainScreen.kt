@@ -1,6 +1,7 @@
 package com.example.mymediaplayer
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -27,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,6 +54,10 @@ fun MainScreen(
     onRequestPermission: () -> Unit
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    // 0: أغانٍ | 1: فيديوهات | 2: فولدرات | 3: المفضلة
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var selectedFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var favoriteIds by rememberSaveable { mutableStateOf(setOf<Long>()) }
@@ -61,13 +67,18 @@ fun MainScreen(
     var showLyrics by rememberSaveable { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
 
+    val audioItems: List<MediaItemModel> = remember(allMedia) {
+        allMedia.filter { !it.isVideo }
+    }
+    val videoItems: List<MediaItemModel> = remember(allMedia) {
+        allMedia.filter { it.isVideo }
+    }
+
     LaunchedEffect(externalItem) {
         if (externalItem != null) {
             currentMedia = externalItem
             isPlaying = true
-            if (!externalItem.isVideo) {
-                showFullPlayerScreen = true
-            }
+            showFullPlayerScreen = true
         }
     }
 
@@ -174,13 +185,13 @@ fun MainScreen(
         showFullPlayerScreen = false
     }
 
-    fun playMedia(item: MediaItemModel, openFullForAudio: Boolean = true) {
+    fun playMedia(item: MediaItemModel, openFull: Boolean = true) {
         val activeUri = exoPlayer.currentMediaItem?.localConfiguration?.uri
         val isSameItem = currentMedia?.uri == item.uri || activeUri == item.uri
 
         currentMedia = item
 
-        if (!item.isVideo && openFullForAudio) {
+        if (openFull) {
             showFullPlayerScreen = true
         }
 
@@ -200,10 +211,20 @@ fun MainScreen(
         isPlaying = true
     }
 
-    val navigationQueue: List<MediaItemModel> = remember(selectedTab, selectedFolder, allMedia, folderMap, favoriteIds) {
+    val navigationQueue: List<MediaItemModel> = remember(
+        selectedTab,
+        selectedFolder,
+        audioItems,
+        videoItems,
+        allMedia,
+        folderMap,
+        favoriteIds
+    ) {
         when (selectedTab) {
-            1 -> if (selectedFolder != null) folderMap[selectedFolder].orEmpty() else allMedia
-            2 -> allMedia.filter { it.id in favoriteIds }
+            0 -> audioItems
+            1 -> videoItems
+            2 -> if (selectedFolder != null) folderMap[selectedFolder].orEmpty() else allMedia
+            3 -> allMedia.filter { it.id in favoriteIds }
             else -> allMedia
         }
     }
@@ -218,7 +239,7 @@ fun MainScreen(
             (currentIdx + offset + navigationQueue.size) % navigationQueue.size
         }
         val target = navigationQueue[nextIdx]
-        playMedia(target, openFullForAudio = showFullPlayerScreen)
+        playMedia(target, openFull = showFullPlayerScreen)
     }
 
     val toggleFavorite: (Long) -> Unit = { id ->
@@ -226,7 +247,7 @@ fun MainScreen(
     }
 
     val activeForFullScreen = currentMedia
-    if (showFullPlayerScreen && activeForFullScreen != null && !activeForFullScreen.isVideo) {
+    if (activeForFullScreen != null && (showFullPlayerScreen || (activeForFullScreen.isVideo && isLandscape))) {
         FullPlayerScreen(
             item = activeForFullScreen,
             exoPlayer = exoPlayer,
@@ -255,13 +276,13 @@ fun MainScreen(
                 ),
                 title = {
                     Text(
-                        text = if (selectedFolder != null && selectedTab == 1) selectedFolder!! else "مشغل الوسائط",
+                        text = if (selectedFolder != null && selectedTab == 2) selectedFolder!! else "مشغل الوسائط",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 },
                 navigationIcon = {
-                    if (selectedFolder != null && selectedTab == 1) {
+                    if (selectedFolder != null && selectedTab == 2) {
                         IconButton(onClick = { selectedFolder = null }) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -309,11 +330,7 @@ fun MainScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        if (!activeItem.isVideo) {
-                                            showFullPlayerScreen = true
-                                        }
-                                    }
+                                    .clickable { showFullPlayerScreen = true }
                             ) {
                                 if (activeItem.isVideo) {
                                     Icon(
@@ -397,12 +414,14 @@ fun MainScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                                IconButton(onClick = { showLyrics = !showLyrics }) {
-                                    Icon(
-                                        Icons.Default.QueueMusic,
-                                        contentDescription = "الكلمات",
-                                        tint = if (showLyrics) Color(0xFF38BDF8) else Color(0xFF94A3B8)
-                                    )
+                                if (!activeItem.isVideo) {
+                                    IconButton(onClick = { showLyrics = !showLyrics }) {
+                                        Icon(
+                                            Icons.Default.QueueMusic,
+                                            contentDescription = "الكلمات",
+                                            tint = if (showLyrics) Color(0xFF38BDF8) else Color(0xFF94A3B8)
+                                        )
+                                    }
                                 }
                             }
 
@@ -440,18 +459,27 @@ fun MainScreen(
                             selectedFolder = null
                         },
                         icon = { Icon(Icons.Default.LibraryMusic, contentDescription = null) },
-                        label = { Text("الكل") }
+                        label = { Text("أغانٍ") }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 1,
-                        onClick = { selectedTab = 1 },
-                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                        label = { Text("المجلدات") }
+                        onClick = {
+                            selectedTab = 1
+                            selectedFolder = null
+                        },
+                        icon = { Icon(Icons.Default.VideoLibrary, contentDescription = null) },
+                        label = { Text("فيديوهات") }
                     )
                     NavigationBarItem(
                         selected = selectedTab == 2,
+                        onClick = { selectedTab = 2 },
+                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
+                        label = { Text("فولدرات") }
+                    )
+                    NavigationBarItem(
+                        selected = selectedTab == 3,
                         onClick = {
-                            selectedTab = 2
+                            selectedTab = 3
                             selectedFolder = null
                         },
                         icon = { Icon(Icons.Default.Favorite, contentDescription = null) },
@@ -469,13 +497,21 @@ fun MainScreen(
             when (selectedTab) {
                 0 -> MediaListContent(
                     context = context,
-                    items = allMedia,
+                    items = audioItems,
                     favoriteIds = favoriteIds,
-                    onPlay = { playMedia(it, openFullForAudio = true) },
+                    onPlay = { playMedia(it, openFull = true) },
                     onToggleFavorite = toggleFavorite
                 )
 
-                1 -> {
+                1 -> MediaListContent(
+                    context = context,
+                    items = videoItems,
+                    favoriteIds = favoriteIds,
+                    onPlay = { playMedia(it, openFull = true) },
+                    onToggleFavorite = toggleFavorite
+                )
+
+                2 -> {
                     val activeFolder = selectedFolder
                     if (activeFolder == null) {
                         val folders: List<String> = folderMap.keys.toList()
@@ -505,19 +541,19 @@ fun MainScreen(
                             context = context,
                             items = folderItems,
                             favoriteIds = favoriteIds,
-                            onPlay = { playMedia(it, openFullForAudio = true) },
+                            onPlay = { playMedia(it, openFull = true) },
                             onToggleFavorite = toggleFavorite
                         )
                     }
                 }
 
-                2 -> {
+                3 -> {
                     val favItems: List<MediaItemModel> = allMedia.filter { item -> item.id in favoriteIds }
                     MediaListContent(
                         context = context,
                         items = favItems,
                         favoriteIds = favoriteIds,
-                        onPlay = { playMedia(it, openFullForAudio = true) },
+                        onPlay = { playMedia(it, openFull = true) },
                         onToggleFavorite = toggleFavorite
                     )
                 }
@@ -632,7 +668,8 @@ fun SongArtworkView(
     context: Context,
     uri: Uri,
     size: Dp = 56.dp,
-    cornerRadius: Dp = 12.dp
+    cornerRadius: Dp = 12.dp,
+    fullWidth: Boolean = false
 ) {
     var artwork by remember(uri) { mutableStateOf(artworkCache[uri.toString()]) }
 
@@ -643,26 +680,32 @@ fun SongArtworkView(
     }
 
     val shape = RoundedCornerShape(cornerRadius)
+    val boxModifier = if (fullWidth) {
+        Modifier
+            .fillMaxWidth()
+            .height(size)
+            .clip(shape)
+    } else {
+        Modifier
+            .size(size)
+            .clip(shape)
+    }
+
     if (artwork != null) {
         Image(
             bitmap = artwork!!,
             contentDescription = "صورة الألبوم",
             contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(size)
-                .clip(shape)
+            modifier = boxModifier
         )
     } else {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(size)
-                .clip(shape)
-                .background(
-                    Brush.linearGradient(
-                        listOf(Color(0xFF133B6E), Color(0xFF0A1F3D))
-                    )
+            modifier = boxModifier.background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF133B6E), Color(0xFF0A1F3D))
                 )
+            )
         ) {
             Icon(
                 imageVector = Icons.Rounded.MusicNote,
