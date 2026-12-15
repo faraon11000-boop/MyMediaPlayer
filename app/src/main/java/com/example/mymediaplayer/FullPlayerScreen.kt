@@ -81,7 +81,7 @@ fun FullPlayerScreen(
     val clipboardManager = LocalClipboardManager.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // إذا كان فيديو وفي الوضع العرضي: ملء الشاشة بالكامل
+    // في الوضع العرضي للفيديو: بعرض الشاشة (ملء الشاشة بالكامل)
     if (item.isVideo && isLandscape) {
         Box(
             modifier = Modifier
@@ -271,13 +271,12 @@ fun FullPlayerScreen(
                 .padding(innerPadding)
         ) {
             if (item.isVideo) {
-                // الوضع الطولي للفيديو: بعرض الشاشة مع عناصر التحكم
+                // الوضع الطولي للفيديو: ممتد بطول الشاشة مع شريط تحكم سفلي
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(12.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     AndroidView(
                         factory = { ctx ->
@@ -291,24 +290,18 @@ fun FullPlayerScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
+                            .weight(1f)
                             .clip(RoundedCornerShape(16.dp))
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = item.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFF8FAFC),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = item.folderName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF94A3B8)
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
                     PlaybackControlsBlock(
                         exoPlayer = exoPlayer,
                         isPlaying = isPlaying,
@@ -320,7 +313,7 @@ fun FullPlayerScreen(
                         onPlayPrevious = onPlayPrevious,
                         onPlayNext = onPlayNext,
                         onClosePlayer = onClosePlayer,
-                        compact = false
+                        compact = true
                     )
                 }
             } else if (isLandscape) {
