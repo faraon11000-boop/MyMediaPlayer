@@ -31,7 +31,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.PlayerView
 
 private const val LYRICS_PREFS_NAME = "saved_song_lyrics_prefs"
 
@@ -79,6 +81,43 @@ fun FullPlayerScreen(
     val clipboardManager = LocalClipboardManager.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
+    // إذا كان فيديو وفي الوضع العرضي: ملء الشاشة بالكامل
+    if (item.isVideo && isLandscape) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        player = exoPlayer
+                        useController = true
+                    }
+                },
+                update = { playerView ->
+                    playerView.player = exoPlayer
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            IconButton(
+                onClick = onBackToList,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp)
+                    .background(Color(0x88000000), CircleShape)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "العودة",
+                    tint = Color.White
+                )
+            }
+        }
+        return
+    }
+
     var savedLyricsText by remember(item.uri) {
         mutableStateOf(loadSavedLyrics(context, item))
     }
@@ -87,7 +126,8 @@ fun FullPlayerScreen(
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     val parsedLyrics = remember(savedLyricsText) {
-        savedLyricsText?.takeIf { it.isNotBlank() }?.let { LyricsParser.parse(it) } ?: emptyList()
+        if (item.isVideo) emptyList()
+        else savedLyricsText?.takeIf { it.isNotBlank() }?.let { LyricsParser.parse(it) } ?: emptyList()
     }
     val hasLyrics = parsedLyrics.isNotEmpty()
     val activeLineIndex = remember(currentPositionMs, parsedLyrics) {
@@ -118,7 +158,7 @@ fun FullPlayerScreen(
         )
     )
 
-    if (showPasteDialog) {
+    if (showPasteDialog && !item.isVideo) {
         AlertDialog(
             onDismissRequest = { showPasteDialog = false },
             containerColor = Color(0xFF0C2342),
@@ -202,21 +242,23 @@ fun FullPlayerScreen(
                     }
                 },
                 actions = {
-                    IconButton(
-                        onClick = {
-                            val clip = clipboardManager.getText()?.text
-                            draftLyrics = if (!clip.isNullOrBlank() && savedLyricsText.isNullOrBlank()) {
-                                clip
-                            } else {
-                                savedLyricsText ?: ""
+                    if (!item.isVideo) {
+                        IconButton(
+                            onClick = {
+                                val clip = clipboardManager.getText()?.text
+                                draftLyrics = if (!clip.isNullOrBlank() && savedLyricsText.isNullOrBlank()) {
+                                    clip
+                                } else {
+                                    savedLyricsText ?: ""
+                                }
+                                showPasteDialog = true
                             }
-                            showPasteDialog = true
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "لصق وحفظ الكلمات")
                         }
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "لصق وحفظ الكلمات")
-                    }
-                    IconButton(onClick = { searchLyricsOnline(context, item.title) }) {
-                        Icon(Icons.Default.Search, contentDescription = "بحث عن الكلمات")
+                        IconButton(onClick = { searchLyricsOnline(context, item.title) }) {
+                            Icon(Icons.Default.Search, contentDescription = "بحث عن الكلمات")
+                        }
                     }
                 }
             )
@@ -228,7 +270,60 @@ fun FullPlayerScreen(
                 .background(bgBrush)
                 .padding(innerPadding)
         ) {
-            if (isLandscape) {
+            if (item.isVideo) {
+                // الوضع الطولي للفيديو: بعرض الشاشة مع عناصر التحكم
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                player = exoPlayer
+                                useController = true
+                            }
+                        },
+                        update = { playerView ->
+                            playerView.player = exoPlayer
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(16f / 9f)
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFF8FAFC),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = item.folderName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF94A3B8)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    PlaybackControlsBlock(
+                        exoPlayer = exoPlayer,
+                        isPlaying = isPlaying,
+                        currentPositionMs = currentPositionMs,
+                        durationMs = durationMs,
+                        boostPercent = boostPercent,
+                        onBoostPercentChange = onBoostPercentChange,
+                        onTogglePlayPause = onTogglePlayPause,
+                        onPlayPrevious = onPlayPrevious,
+                        onPlayNext = onPlayNext,
+                        onClosePlayer = onClosePlayer,
+                        compact = false
+                    )
+                }
+            } else if (isLandscape) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
@@ -293,20 +388,21 @@ fun FullPlayerScreen(
                     }
                 }
             } else {
+                // الوضع الطولي للأغاني: صورة الألبوم/المغنيين بعرض الشاشة بالكامل
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp),
+                        .padding(12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Spacer(modifier = Modifier.height(6.dp))
                     SongArtworkView(
                         context = context,
                         uri = item.uri,
-                        size = 185.dp,
-                        cornerRadius = 22.dp
+                        size = 210.dp,
+                        cornerRadius = 18.dp,
+                        fullWidth = true
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = item.title,
                         style = MaterialTheme.typography.titleMedium,
@@ -321,7 +417,7 @@ fun FullPlayerScreen(
                         color = Color(0xFF94A3B8)
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     PlaybackControlsBlock(
                         exoPlayer = exoPlayer,
                         isPlaying = isPlaying,
@@ -336,7 +432,7 @@ fun FullPlayerScreen(
                         compact = false
                     )
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(8.dp))
                     Surface(
                         color = Color(0x800A2242),
                         shape = RoundedCornerShape(16.dp),
