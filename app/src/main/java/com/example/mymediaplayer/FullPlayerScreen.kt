@@ -5,6 +5,8 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +41,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private const val LYRICS_PREFS_NAME = "saved_song_lyrics_prefs"
 
@@ -54,24 +57,76 @@ private fun saveLyricsForSong(context: Context, item: MediaItemModel, rawLyrics:
     prefs.edit().putString(lyricsKeyFor(item), rawLyrics.trim()).apply()
 }
 
+private fun parseLyricsFallback(raw: String): List<LyricLine> {
+    val parsed = try {
+        LyricsParser.parse(raw)
+    } catch (_: Exception) {
+        emptyList()
+    }
+    if (parsed.isNotEmpty()) return parsed
+
+    // إذا لم تكن الكلمات بصيغة LRC الموقّتة، نحول كل سطر غير فارغ إلى سطر كلمات قابل للعرض
+    return raw.lines()
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .mapIndexed { idx, lineText ->
+            LyricLine(timeMs = idx * 4_000L, text = lineText)
+        }
+}
+
+private fun findCurrentLyricLineIndex(lines: List<LyricLine>, positionMs: Long): Int {
+    if (lines.isEmpty()) return -1
+    val timedIndex = try {
+        LyricsParser.getCurrentLineIndex(lines, positionMs)
+    } catch (_: Exception) {
+        -1
+    }
+    if (timedIndex >= 0) return timedIndex
+    return (positionMs / 4_000L).toInt().coerceIn(0, lines.lastIndex)
+}
+
 private suspend fun extractEmbeddedLyrics(context: Context, uri: Uri): String? {
     return withContext(Dispatchers.IO) {
+        // 1. البحث عن ملف .lrc أو .txt مجاور للملف الصوتي إن وجد مسار محلي
+        try {
+            val projection = arrayOf(MediaStore.Audio.Media.DATA)
+            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                val dataIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                if (dataIdx >= 0 && cursor.moveToFirst()) {
+                    val filePath = cursor.getString(dataIdx)
+                    if (!filePath.isNullOrBlank()) {
+                        val basePath = filePath.substringBeforeLast('.')
+                        val sidecarFile = listOf(File("$basePath.lrc"), File("$basePath.txt"))
+                            .firstOrNull { it.exists() && it.canRead() }
+                        if (sidecarFile != null) {
+                            val content = sidecarFile.readText().trim()
+                            if (content.isNotBlank()) return@withContext content
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        // 2. محاولة استخراج الكلمات من بيانات الملف عبر MediaMetadataRetriever
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, uri)
-            val candidateKeys = listOfNotNull(
-                MediaMetadataRetriever.METADATA_KEY_WRITER,
-                MediaMetadataRetriever.METADATA_KEY_AUTHOR,
-                MediaMetadataRetriever.METADATA_KEY_COMPOSER,
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                    MediaMetadataRetriever.METADATA_KEY_GENRE
+            val candidateKeys = buildList {
+                add(MediaMetadataRetriever.METADATA_KEY_WRITER)
+                add(MediaMetadataRetriever.METADATA_KEY_AUTHOR)
+                add(MediaMetadataRetriever.METADATA_KEY_COMPOSER)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    add(MediaMetadataRetriever.METADATA_KEY_GENRE)
+                }
+            }
+            candidateKeys.firstNotNullOfOrNull { key ->
+                val value = retriever.extractMetadata(key)?.trim()
+                if (!value.isNullOrBlank() && (value.contains('\n') || value.contains('['))) {
+                    value
                 } else {
                     null
                 }
-            )
-            candidateKeys.firstNotNullOfOrNull { key ->
-                val value = retriever.extractMetadata(key)?.trim()
-                if (!value.isNullOrBlank() && value.lines().size >= 3) value else null
             }
         } catch (_: Exception) {
             null
@@ -173,11 +228,11 @@ fun FullPlayerScreen(
 
     val parsedLyrics = remember(savedLyricsText) {
         if (item.isVideo) emptyList()
-        else savedLyricsText?.takeIf { it.isNotBlank() }?.let { LyricsParser.parse(it) } ?: emptyList()
+        else savedLyricsText?.takeIf { it.isNotBlank() }?.let { parseLyricsFallback(it) } ?: emptyList()
     }
     val hasLyrics = parsedLyrics.isNotEmpty()
     val activeLineIndex = remember(currentPositionMs, parsedLyrics) {
-        if (hasLyrics) LyricsParser.getCurrentLineIndex(parsedLyrics, currentPositionMs) else -1
+        if (hasLyrics) findCurrentLyricLineIndex(parsedLyrics, currentPositionMs) else -1
     }
 
     val durationMs = remember(exoPlayer.duration, isPlaying, currentPositionMs) {
