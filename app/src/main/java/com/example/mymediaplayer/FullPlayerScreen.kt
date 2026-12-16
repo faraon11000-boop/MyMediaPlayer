@@ -3,6 +3,7 @@ package com.example.mymediaplayer
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
@@ -34,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val LYRICS_PREFS_NAME = "saved_song_lyrics_prefs"
 
@@ -49,8 +52,45 @@ private fun saveLyricsForSong(context: Context, item: MediaItemModel, rawLyrics:
     prefs.edit().putString(lyricsKeyFor(item), rawLyrics.trim()).apply()
 }
 
+private suspend fun extractEmbeddedLyrics(context: Context, uri: Uri): String? {
+    return withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val candidates = listOf(
+                MediaMetadataRetriever.METADATA_KEY_LYRICS,
+                MediaMetadataRetriever.METADATA_KEY_TITLE,
+                MediaMetadataRetriever.METADATA_KEY_ARTIST,
+                MediaMetadataRetriever.METADATA_KEY_ALBUM
+            )
+            // التحقق من حقل الكلمات المباشر إن وجد
+            val directLyrics = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LYRICS)
+                ?.trim()
+                ?.takeIf { it.isNotBlank() }
+            if (directLyrics != null) return@withContext directLyrics
+
+            // بعض الملفات تضع كلمات أو نصاً ضمن حقول وصفية أو تعليقات
+            val comment = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
+            } else null
+
+            candidates.firstNotNullOfOrNull { key ->
+                val value = retriever.extractMetadata(key)?.trim()
+                if (!value.isNullOrBlank() && value.lines().size >= 3) value else null
+            } ?: comment?.takeIf { it.lines().size >= 3 }
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
+        }
+    }
+}
+
 private fun searchLyricsOnline(context: Context, songTitle: String) {
-    val query = Uri.encode("$songTitle lyrics كلمات")
+    val query = Uri.encode("$songTitle Lyrics")
     val searchUri = Uri.parse("https://www.google.com/search?q=$query")
     val intent = Intent(Intent.ACTION_VIEW, searchUri).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -104,9 +144,9 @@ fun FullPlayerScreen(
             IconButton(
                 onClick = onBackToList,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(12.dp)
-                    .background(Color(0x88000000), CircleShape)
+                    .align(Alignment.BottomStart)
+                    .padding(14.dp)
+                    .background(Color(0x99000000), CircleShape)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -121,6 +161,16 @@ fun FullPlayerScreen(
     var savedLyricsText by remember(item.uri) {
         mutableStateOf(loadSavedLyrics(context, item))
     }
+
+    LaunchedEffect(item.uri) {
+        if (savedLyricsText.isNullOrBlank() && !item.isVideo) {
+            val embedded = extractEmbeddedLyrics(context, item.uri)
+            if (!embedded.isNullOrBlank()) {
+                savedLyricsText = embedded
+            }
+        }
+    }
+
     var showPasteDialog by remember { mutableStateOf(false) }
     var draftLyrics by remember { mutableStateOf("") }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -164,7 +214,7 @@ fun FullPlayerScreen(
             containerColor = Color(0xFF0C2342),
             titleContentColor = Color(0xFFF8FAFC),
             textContentColor = Color(0xFFE2E8F0),
-            title = { Text("إضافة وحفظ كلمات الأغنية") },
+            title = { Text("Lyrics") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
@@ -172,7 +222,7 @@ fun FullPlayerScreen(
                             val clip = clipboardManager.getText()?.text
                             if (!clip.isNullOrBlank()) {
                                 draftLyrics = clip
-                                statusMessage = "تم لصق الكلمات من الحافظة"
+                                statusMessage = "تم لصق Lyrics من الحافظة"
                             } else {
                                 statusMessage = "الحافظة فارغة حالياً"
                             }
@@ -180,13 +230,13 @@ fun FullPlayerScreen(
                     ) {
                         Icon(Icons.Default.ContentPaste, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("لصق من الحافظة")
+                        Text("لصق Lyrics")
                     }
 
                     OutlinedTextField(
                         value = draftLyrics,
                         onValueChange = { draftLyrics = it },
-                        placeholder = { Text("الصق أو اكتب كلمات الأغنية هنا...") },
+                        placeholder = { Text("الصق أو اكتب Lyrics هنا...") },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(190.dp)
@@ -200,7 +250,7 @@ fun FullPlayerScreen(
                             saveLyricsForSong(context, item, draftLyrics)
                             savedLyricsText = draftLyrics.trim()
                             showPasteDialog = false
-                            statusMessage = "تم حفظ الكلمات بنجاح"
+                            statusMessage = "تم حفظ Lyrics بنجاح"
                         }
                     }
                 ) {
@@ -227,19 +277,11 @@ fun FullPlayerScreen(
                 ),
                 title = {
                     Text(
-                        text = item.title,
+                        text = if (item.isVideo) item.title else "Lyrics",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         fontWeight = FontWeight.SemiBold
                     )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBackToList) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "العودة للقائمة"
-                        )
-                    }
                 },
                 actions = {
                     if (!item.isVideo) {
@@ -254,14 +296,55 @@ fun FullPlayerScreen(
                                 showPasteDialog = true
                             }
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = "لصق وحفظ الكلمات")
+                            Icon(Icons.Default.Add, contentDescription = "لصق وحفظ Lyrics")
                         }
                         IconButton(onClick = { searchLyricsOnline(context, item.title) }) {
-                            Icon(Icons.Default.Search, contentDescription = "بحث عن الكلمات")
+                            Icon(Icons.Default.Search, contentDescription = "بحث عن Lyrics")
                         }
                     }
                 }
             )
+        },
+        bottomBar = {
+            Surface(
+                color = Color(0xE607172E),
+                contentColor = Color(0xFFF8FAFC),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    FilledTonalIconButton(
+                        onClick = onBackToList,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = Color(0xFF133B6E),
+                            contentColor = Color(0xFF7DD3FC)
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "رجوع"
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = "رجوع إلى القائمة",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFCBD5E1),
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onClosePlayer) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "إيقاف وإغلاق",
+                            tint = Color(0xFFF87171)
+                        )
+                    }
+                }
+            }
         }
     ) { innerPadding ->
         Box(
@@ -337,7 +420,16 @@ fun FullPlayerScreen(
                             rotationDegrees = effectiveRotation,
                             discSize = 160.dp
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFFF8FAFC),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
                         PlaybackControlsBlock(
                             exoPlayer = exoPlayer,
                             isPlaying = isPlaying,
@@ -375,23 +467,23 @@ fun FullPlayerScreen(
                                 val prefs = context.getSharedPreferences(LYRICS_PREFS_NAME, Context.MODE_PRIVATE)
                                 prefs.edit().remove(lyricsKeyFor(item)).apply()
                                 savedLyricsText = null
-                                statusMessage = "تم حذف الكلمات المحفوظة"
+                                statusMessage = "تم حذف Lyrics المحفوظة"
                             }
                         )
                     }
                 }
             } else {
-                // الوضع الطولي للأغاني: صورة الألبوم/المغنيين بعرض الشاشة بالكامل
+                // الوضع الطولي للأغاني: صورة واسعة من الأعلى، واسم الأغنية تحتها فقط
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(12.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     SongArtworkView(
                         context = context,
                         uri = item.uri,
-                        size = 210.dp,
+                        size = 225.dp,
                         cornerRadius = 18.dp,
                         fullWidth = true
                     )
@@ -402,7 +494,8 @@ fun FullPlayerScreen(
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFFF8FAFC),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                     Text(
                         text = item.folderName,
@@ -448,7 +541,7 @@ fun FullPlayerScreen(
                                 val prefs = context.getSharedPreferences(LYRICS_PREFS_NAME, Context.MODE_PRIVATE)
                                 prefs.edit().remove(lyricsKeyFor(item)).apply()
                                 savedLyricsText = null
-                                statusMessage = "تم حذف الكلمات المحفوظة"
+                                statusMessage = "تم حذف Lyrics المحفوظة"
                             }
                         )
                     }
@@ -617,7 +710,7 @@ private fun LyricsOrEmptyActionsSection(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "كلمات الأغنية",
+                text = "Lyrics",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFF7DD3FC),
@@ -625,10 +718,10 @@ private fun LyricsOrEmptyActionsSection(
             )
             if (hasLyrics) {
                 IconButton(onClick = onOpenPasteDialog, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Edit, contentDescription = "تعديل الكلمات", tint = Color(0xFF7DD3FC))
+                    Icon(Icons.Default.Edit, contentDescription = "تعديل Lyrics", tint = Color(0xFF7DD3FC))
                 }
                 IconButton(onClick = onClearSavedLyrics, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = "حذف الكلمات", tint = Color(0xFFF87171))
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "حذف Lyrics", tint = Color(0xFFF87171))
                 }
             }
         }
@@ -666,7 +759,7 @@ private fun LyricsOrEmptyActionsSection(
                 verticalArrangement = Arrangement.Center
             ) {
                 Text(
-                    text = "لا توجد كلمات محفوظة لهذه الأغنية",
+                    text = "لا توجد Lyrics محفوظة لهذه الأغنية",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color(0xFFCBD5E1),
                     textAlign = TextAlign.Center
@@ -685,7 +778,7 @@ private fun LyricsOrEmptyActionsSection(
                     ) {
                         Icon(Icons.Default.Search, contentDescription = null)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("بحث عن الكلمات")
+                        Text("بحث عن Lyrics")
                     }
 
                     FilledTonalButton(
@@ -695,7 +788,7 @@ private fun LyricsOrEmptyActionsSection(
                             contentColor = Color(0xFFE0F2FE)
                         )
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = "لصق الكلمات")
+                        Icon(Icons.Default.Add, contentDescription = "لصق Lyrics")
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("لصق وحفظ")
                     }
