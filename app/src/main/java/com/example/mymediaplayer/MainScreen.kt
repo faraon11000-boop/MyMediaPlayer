@@ -67,6 +67,7 @@ fun MainScreen(
     var isPlaying by remember { mutableStateOf(exoPlayer.isPlaying) }
     var showLyrics by rememberSaveable { mutableStateOf(true) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
+    var activeQueue by remember { mutableStateOf<List<MediaItemModel>>(emptyList()) }
 
     val audioItems: List<MediaItemModel> = remember(allMedia) {
         allMedia.filter { !it.isVideo }
@@ -184,6 +185,7 @@ fun MainScreen(
         isPlaying = false
         currentMedia = null
         showFullPlayerScreen = false
+        activeQueue = emptyList()
     }
 
     fun playMedia(item: MediaItemModel, openFull: Boolean = true) {
@@ -212,7 +214,20 @@ fun MainScreen(
         isPlaying = true
     }
 
-    val navigationQueue: List<MediaItemModel> = remember(
+    fun playQueueOrdered(items: List<MediaItemModel>) {
+        if (items.isEmpty()) return
+        activeQueue = items
+        playMedia(items.first(), openFull = true)
+    }
+
+    fun playQueueShuffled(items: List<MediaItemModel>) {
+        if (items.isEmpty()) return
+        val shuffled = items.shuffled()
+        activeQueue = shuffled
+        playMedia(shuffled.first(), openFull = true)
+    }
+
+    val defaultQueue: List<MediaItemModel> = remember(
         selectedTab,
         selectedFolder,
         audioItems,
@@ -229,6 +244,8 @@ fun MainScreen(
             else -> allMedia
         }
     }
+
+    val navigationQueue: List<MediaItemModel> = if (activeQueue.isNotEmpty()) activeQueue else defaultQueue
 
     fun stepMedia(offset: Int) {
         if (navigationQueue.isEmpty()) return
@@ -412,7 +429,7 @@ fun MainScreen(
                                     IconButton(onClick = { showLyrics = !showLyrics }) {
                                         Icon(
                                             Icons.Default.QueueMusic,
-                                            contentDescription = "الكلمات",
+                                            contentDescription = "Lyrics",
                                             tint = if (showLyrics) Color(0xFF38BDF8) else Color(0xFF94A3B8)
                                         )
                                     }
@@ -493,7 +510,10 @@ fun MainScreen(
                     context = context,
                     items = audioItems,
                     favoriteIds = favoriteIds,
-                    onPlay = { playMedia(it, openFull = true) },
+                    onPlay = {
+                        activeQueue = audioItems
+                        playMedia(it, openFull = true)
+                    },
                     onToggleFavorite = toggleFavorite
                 )
 
@@ -501,7 +521,10 @@ fun MainScreen(
                     context = context,
                     items = videoItems,
                     favoriteIds = favoriteIds,
-                    onPlay = { playMedia(it, openFull = true) },
+                    onPlay = {
+                        activeQueue = videoItems
+                        playMedia(it, openFull = true)
+                    },
                     onToggleFavorite = toggleFavorite
                 )
 
@@ -531,13 +554,56 @@ fun MainScreen(
                         }
                     } else {
                         val folderItems: List<MediaItemModel> = folderMap[activeFolder] ?: emptyList()
-                        MediaListContent(
-                            context = context,
-                            items = folderItems,
-                            favoriteIds = favoriteIds,
-                            onPlay = { playMedia(it, openFull = true) },
-                            onToggleFavorite = toggleFavorite
-                        )
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (folderItems.isNotEmpty()) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0xB3091D38))
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Button(
+                                        onClick = { playQueueOrdered(folderItems) },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFF0284C7),
+                                            contentColor = Color.White
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.PlayArrow, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("تشغيل", fontWeight = FontWeight.Bold)
+                                    }
+
+                                    FilledTonalButton(
+                                        onClick = { playQueueShuffled(folderItems) },
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = Color(0xFF133B6E),
+                                            contentColor = Color(0xFFE0F2FE)
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Shuffle, contentDescription = null)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("عشوائي", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            MediaListContent(
+                                context = context,
+                                items = folderItems,
+                                favoriteIds = favoriteIds,
+                                onPlay = {
+                                    activeQueue = folderItems
+                                    playMedia(it, openFull = true)
+                                },
+                                onToggleFavorite = toggleFavorite,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 
@@ -547,7 +613,10 @@ fun MainScreen(
                         context = context,
                         items = favItems,
                         favoriteIds = favoriteIds,
-                        onPlay = { playMedia(it, openFull = true) },
+                        onPlay = {
+                            activeQueue = favItems
+                            playMedia(it, openFull = true)
+                        },
                         onToggleFavorite = toggleFavorite
                     )
                 }
@@ -562,16 +631,17 @@ private fun MediaListContent(
     items: List<MediaItemModel>,
     favoriteIds: Set<Long>,
     onPlay: (MediaItemModel) -> Unit,
-    onToggleFavorite: (Long) -> Unit
+    onToggleFavorite: (Long) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text("لا توجد ملفات لعرضها", color = Color(0xFFCBD5E1))
         }
         return
     }
 
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(modifier = modifier.fillMaxSize()) {
         items(
             items = items,
             key = { item: MediaItemModel -> item.id }
