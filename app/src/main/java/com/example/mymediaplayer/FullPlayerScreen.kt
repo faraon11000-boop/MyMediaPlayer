@@ -57,27 +57,20 @@ private suspend fun extractEmbeddedLyrics(context: Context, uri: Uri): String? {
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, uri)
-            val candidates = listOf(
-                MediaMetadataRetriever.METADATA_KEY_LYRICS,
-                MediaMetadataRetriever.METADATA_KEY_TITLE,
-                MediaMetadataRetriever.METADATA_KEY_ARTIST,
-                MediaMetadataRetriever.METADATA_KEY_ALBUM
+            val candidateKeys = listOfNotNull(
+                MediaMetadataRetriever.METADATA_KEY_WRITER,
+                MediaMetadataRetriever.METADATA_KEY_AUTHOR,
+                MediaMetadataRetriever.METADATA_KEY_COMPOSER,
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    MediaMetadataRetriever.METADATA_KEY_GENRE
+                } else {
+                    null
+                }
             )
-            // التحقق من حقل الكلمات المباشر إن وجد
-            val directLyrics = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_LYRICS)
-                ?.trim()
-                ?.takeIf { it.isNotBlank() }
-            if (directLyrics != null) return@withContext directLyrics
-
-            // بعض الملفات تضع كلمات أو نصاً ضمن حقول وصفية أو تعليقات
-            val comment = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
-            } else null
-
-            candidates.firstNotNullOfOrNull { key ->
+            candidateKeys.firstNotNullOfOrNull { key ->
                 val value = retriever.extractMetadata(key)?.trim()
                 if (!value.isNullOrBlank() && value.lines().size >= 3) value else null
-            } ?: comment?.takeIf { it.lines().size >= 3 }
+            }
         } catch (_: Exception) {
             null
         } finally {
