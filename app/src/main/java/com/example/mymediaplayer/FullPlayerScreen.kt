@@ -42,6 +42,8 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.InputStream
+import java.nio.charset.Charset
 
 private const val LYRICS_PREFS_NAME = "saved_song_lyrics_prefs"
 
@@ -65,7 +67,6 @@ private fun parseLyricsFallback(raw: String): List<LyricLine> {
     }
     if (parsed.isNotEmpty()) return parsed
 
-    // إذا لم تكن الكلمات بصيغة LRC الموقّتة، نحول كل سطر غير فارغ إلى سطر كلمات قابل للعرض
     return raw.lines()
         .map { it.trim() }
         .filter { it.isNotBlank() }
@@ -85,9 +86,131 @@ private fun findCurrentLyricLineIndex(lines: List<LyricLine>, positionMs: Long):
     return (positionMs / 4_000L).toInt().coerceIn(0, lines.lastIndex)
 }
 
+private fun decodeId3Text(bytes: ByteArray, offset: Int, length: Int, encoding: Int): String {
+    if (length <= 0 || offset < 0 || offset + length > bytes.size) return ""
+    return when (encoding) {
+        0 -> String(bytes, offset, length, Charset.forName("ISO-8859-1"))
+        1 -> String(bytes, offset, length, Charsets.UTF_16)
+        2 -> String(bytes, offset, length, Charsets.UTF_16BE)
+        else -> String(bytes, offset, length, Charsets.UTF_8)
+    }.trim('\u0000', ' ', '\r', '\n')
+}
+
+private fun findDescriptionTerminator(bytes: ByteArray, start: Int, endExclusive: Int, encoding: Int): Int {
+    val isTwoByte = encoding == 1 || encoding == 2
+    var i = start
+    while (i < endExclusive) {
+        if (!isTwoByte) {
+            if (bytes[i] == 0.toByte()) return i + 1
+            i += 1
+        } else {
+            if (i + 1 < endExclusive && bytes[i] == 0.toByte() && bytes[i + 1] == 0.toByte()) {
+                return i + 2
+            }
+            i += 2
+        }
+    }
+    return endExclusive
+}
+
+private fun extractUslltFromMp3Stream(input: InputStream): String? {
+    val header = ByteArray(10)
+    if (input.read(header) != 10) return null
+    if (header[0] != 'I'.code.toByte() || header[1] != 'D'.code.toByte() || header[2] != '3'.code.toByte()) {
+        return null
+    }
+    val majorVersion = header[3].toInt() and 0xFF
+    val flags = header[5].toInt() and 0xFF
+    val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
+        ((header[7].toInt() and 0x7F) shl 14) or
+        ((header[8].toInt() and 0x7F) shl 7) or
+        (header[9].toInt() and 0x7F)
+
+    if (tagSize <= 0 || tagSize > 10 * 1024 * 1024) return null
+
+    val tagBytes = ByteArray(tagSize)
+    var totalRead = 0
+    while (totalRead < tagSize) {
+        val read = input.read(tagBytes, totalRead, tagSize - totalRead)
+        if (read <= 0) break
+        totalRead += read
+    }
+    if (totalRead < 10) return null
+
+    var pos = 0
+    // تخطي Extended Header إن وُجد في ID3v2.3 / ID3v2.4
+    if ((flags and 0x40) != 0 && pos + 4 <= totalRead) {
+        val extSize = if (majorVersion == 4) {
+            ((tagBytes[pos].toInt() and 0x7F) shl 21) or
+                ((tagBytes[pos + 1].toInt() and 0x7F) shl 14) or
+                ((tagBytes[pos + 2].toInt() and 0x7F) shl 7) or
+                (tagBytes[pos + 3].toInt() and 0x7F)
+        } else {
+            ((tagBytes[pos].toInt() and 0xFF) shl 24) or
+                ((tagBytes[pos + 1].toInt() and 0xFF) shl 16) or
+                ((tagBytes[pos + 2].toInt() and 0xFF) shl 8) or
+                (tagBytes[pos + 3].toInt() and 0xFF)
+        }
+        pos += extSize.coerceAtLeast(0)
+    }
+
+    while (pos + 10 <= totalRead) {
+        val frameId = String(tagBytes, pos, 4, Charsets.ISO_8859_1)
+        if (frameId.all { it == '\u0000' }) break
+
+        val frameSize = if (majorVersion == 4) {
+            ((tagBytes[pos + 4].toInt() and 0x7F) shl 21) or
+                ((tagBytes[pos + 5].toInt() and 0x7F) shl 14) or
+                ((tagBytes[pos + 6].toInt() and 0x7F) shl 7) or
+                (tagBytes[pos + 7].toInt() and 0x7F)
+        } else {
+            ((tagBytes[pos + 4].toInt() and 0xFF) shl 24) or
+                ((tagBytes[pos + 5].toInt() and 0xFF) shl 16) or
+                ((tagBytes[pos + 6].toInt() and 0xFF) shl 8) or
+                (tagBytes[pos + 7].toInt() and 0xFF)
+        }
+
+        val frameDataStart = pos + 10
+        val frameDataEnd = (frameDataStart + frameSize).coerceAtMost(totalRead)
+        if (frameSize <= 0 || frameDataEnd <= frameDataStart) {
+            pos += 10
+            continue
+        }
+
+        if (frameId == "USLT" && frameDataEnd - frameDataStart > 5) {
+            val encoding = tagBytes[frameDataStart].toInt() and 0xFF
+            // 1 byte encoding + 3 bytes language = 4 bytes before content descriptor
+            val descStart = frameDataStart + 4
+            val lyricsStart = findDescriptionTerminator(tagBytes, descStart, frameDataEnd, encoding)
+            val extracted = decodeId3Text(
+                tagBytes,
+                lyricsStart,
+                frameDataEnd - lyricsStart,
+                encoding
+            )
+            if (extracted.isNotBlank()) {
+                return extracted
+            }
+        }
+
+        pos = frameDataEnd
+    }
+
+    return null
+}
+
 private suspend fun extractEmbeddedLyrics(context: Context, uri: Uri): String? {
     return withContext(Dispatchers.IO) {
-        // 1. البحث عن ملف .lrc أو .txt مجاور للملف الصوتي إن وجد مسار محلي
+        // 1. قراءة إطار USLT مباشرة من ملف الـ MP3
+        try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val uslt = extractUslltFromMp3Stream(stream)
+                if (!uslt.isNullOrBlank()) return@withContext uslt
+            }
+        } catch (_: Exception) {
+        }
+
+        // 2. البحث عن ملف .lrc أو .txt مجاور للملف الصوتي إن وجد مسار محلي
         try {
             val projection = arrayOf(MediaStore.Audio.Media.DATA)
             context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
@@ -108,7 +231,7 @@ private suspend fun extractEmbeddedLyrics(context: Context, uri: Uri): String? {
         } catch (_: Exception) {
         }
 
-        // 2. محاولة استخراج الكلمات من بيانات الملف عبر MediaMetadataRetriever
+        // 3. محاولة استخراج الكلمات من بيانات الملف عبر MediaMetadataRetriever
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, uri)
@@ -374,7 +497,6 @@ fun FullPlayerScreen(
                     .padding(innerPadding)
             ) {
                 if (item.isVideo) {
-                    // الوضع الطولي للفيديو: ممتد بطول الشاشة مع شريط تحكم سفلي
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -495,7 +617,6 @@ fun FullPlayerScreen(
                         }
                     }
                 } else {
-                    // الوضع الطولي للأغاني: صورة واسعة من الأعلى بدون شريط علوي، واسم الأغنية تحتها فقط
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
