@@ -7,12 +7,19 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -37,13 +45,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.InputStream
 import java.nio.charset.Charset
+import java.util.Locale
 
 private const val LYRICS_PREFS_NAME = "saved_song_lyrics_prefs"
 
@@ -57,6 +68,13 @@ private fun loadSavedLyrics(context: Context, item: MediaItemModel): String? {
 private fun saveLyricsForSong(context: Context, item: MediaItemModel, rawLyrics: String) {
     val prefs = context.getSharedPreferences(LYRICS_PREFS_NAME, Context.MODE_PRIVATE)
     prefs.edit().putString(lyricsKeyFor(item), rawLyrics.trim()).apply()
+}
+
+private fun formatTimeMs(ms: Long): String {
+    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return String.format(Locale.US, "%02d:%02d", minutes, seconds)
 }
 
 private fun parseLyricsFallback(raw: String): List<LyricLine> {
@@ -138,7 +156,6 @@ private fun extractUslltFromMp3Stream(input: InputStream): String? {
     if (totalRead < 10) return null
 
     var pos = 0
-    // تخطي Extended Header إن وُجد في ID3v2.3 / ID3v2.4
     if ((flags and 0x40) != 0 && pos + 4 <= totalRead) {
         val extSize = if (majorVersion == 4) {
             ((tagBytes[pos].toInt() and 0x7F) shl 21) or
@@ -179,7 +196,6 @@ private fun extractUslltFromMp3Stream(input: InputStream): String? {
 
         if (frameId == "USLT" && frameDataEnd - frameDataStart > 5) {
             val encoding = tagBytes[frameDataStart].toInt() and 0xFF
-            // 1 byte encoding + 3 bytes language = 4 bytes before content descriptor
             val descStart = frameDataStart + 4
             val lyricsStart = findDescriptionTerminator(tagBytes, descStart, frameDataEnd, encoding)
             val extracted = decodeId3Text(
@@ -201,7 +217,6 @@ private fun extractUslltFromMp3Stream(input: InputStream): String? {
 
 private suspend fun extractEmbeddedLyrics(context: Context, uri: Uri): String? {
     return withContext(Dispatchers.IO) {
-        // 1. قراءة إطار USLT مباشرة من ملف الـ MP3
         try {
             context.contentResolver.openInputStream(uri)?.use { stream ->
                 val uslt = extractUslltFromMp3Stream(stream)
@@ -210,7 +225,6 @@ private suspend fun extractEmbeddedLyrics(context: Context, uri: Uri): String? {
         } catch (_: Exception) {
         }
 
-        // 2. البحث عن ملف .lrc أو .txt مجاور للملف الصوتي إن وجد مسار محلي
         try {
             val projection = arrayOf(MediaStore.Audio.Media.DATA)
             context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
@@ -231,7 +245,6 @@ private suspend fun extractEmbeddedLyrics(context: Context, uri: Uri): String? {
         } catch (_: Exception) {
         }
 
-        // 3. محاولة استخراج الكلمات من بيانات الملف عبر MediaMetadataRetriever
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, uri)
@@ -293,6 +306,32 @@ fun FullPlayerScreen(
     val configuration = LocalConfiguration.current
     val clipboardManager = LocalClipboardManager.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    // مؤشر زيادة الصوت (حتى 200%) يظهر فقط عند السحب على اليمين ثم يختفي تلقائياً
+    var showRightBoostIndicator by remember { mutableStateOf(false) }
+    var boostHideCounter by remember { mutableIntStateOf(0) }
+    var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(boostHideCounter, showRightBoostIndicator) {
+        if (showRightBoostIndicator) {
+            delay(1600L)
+            showRightBoostIndicator = false
+        }
+    }
+
+    fun adjustBoostFromRightGesture(deltaY: Float) {
+        // السحب للأعلى (deltaY سالب) يزيد الصوت حتى 200%، والسحب للأسفل يقلله حتى 100%
+        dragAccumulatedY += (-deltaY)
+        val stepPx = 18f
+        if (kotlin.math.abs(dragAccumulatedY) >= stepPx) {
+            val steps = (dragAccumulatedY / stepPx).toInt()
+            dragAccumulatedY -= steps * stepPx
+            val nextPercent = (boostPercent + steps * 5).coerceIn(100, 200)
+            onBoostPercentChange(nextPercent)
+            showRightBoostIndicator = true
+            boostHideCounter += 1
+        }
+    }
 
     // في الوضع العرضي للفيديو: بعرض الشاشة (ملء الشاشة بالكامل)
     if (item.isVideo && isLandscape) {
@@ -358,9 +397,8 @@ fun FullPlayerScreen(
         if (hasLyrics) findCurrentLyricLineIndex(parsedLyrics, currentPositionMs) else -1
     }
 
-    val durationMs = remember(exoPlayer.duration, isPlaying, currentPositionMs) {
-        exoPlayer.duration.coerceAtLeast(1L)
-    }
+    val rawDuration = exoPlayer.duration
+    val durationMs = if (rawDuration != C.TIME_UNSET && rawDuration > 0L) rawDuration else 0L
 
     val infiniteTransition = rememberInfiniteTransition(label = "disc_rotation")
     val discAngle by infiniteTransition.animateFloat(
@@ -445,47 +483,26 @@ fun FullPlayerScreen(
         Scaffold(
             containerColor = Color.Transparent,
             bottomBar = {
+                // صف بسيط يشبه قائمة يحتوي على سهم الرجوع فقط
                 Surface(
-                    color = Color(0xF207172E),
+                    color = Color(0xE60B2242),
                     contentColor = Color(0xFFF8FAFC),
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
+                        .clickable { onBackToList() }
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        FilledTonalIconButton(
-                            onClick = onBackToList,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = Color(0xFF133B6E),
-                                contentColor = Color(0xFF7DD3FC)
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "رجوع"
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = "رجوع إلى القائمة",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFCBD5E1),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "رجوع",
+                            tint = Color(0xFF7DD3FC)
                         )
-                        IconButton(onClick = onClosePlayer) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = "إيقاف وإغلاق",
-                                tint = Color(0xFFF87171)
-                            )
-                        }
                     }
                 }
             }
@@ -528,95 +545,92 @@ fun FullPlayerScreen(
                             overflow = TextOverflow.Ellipsis,
                             textAlign = TextAlign.Center
                         )
-                        PlaybackControlsBlock(
+                        SimplePlaybackBlock(
                             exoPlayer = exoPlayer,
                             isPlaying = isPlaying,
                             currentPositionMs = currentPositionMs,
                             durationMs = durationMs,
-                            boostPercent = boostPercent,
-                            onBoostPercentChange = onBoostPercentChange,
                             onTogglePlayPause = onTogglePlayPause,
                             onPlayPrevious = onPlayPrevious,
-                            onPlayNext = onPlayNext,
-                            onClosePlayer = onClosePlayer,
-                            compact = true
+                            onPlayNext = onPlayNext
                         )
                     }
                 } else if (isLandscape) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(
+                    // الوضع العرضي: الأسطوانة مكبّرة على اليسار، والكلمات على اليمين
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                                .fillMaxSize()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RotatingVinylDisc(
-                                context = context,
-                                uri = item.uri,
-                                rotationDegrees = effectiveRotation,
-                                discSize = 160.dp
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFF8FAFC),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            PlaybackControlsBlock(
-                                exoPlayer = exoPlayer,
-                                isPlaying = isPlaying,
-                                currentPositionMs = currentPositionMs,
-                                durationMs = durationMs,
-                                boostPercent = boostPercent,
-                                onBoostPercentChange = onBoostPercentChange,
-                                onTogglePlayPause = onTogglePlayPause,
-                                onPlayPrevious = onPlayPrevious,
-                                onPlayNext = onPlayNext,
-                                onClosePlayer = onClosePlayer,
-                                compact = true
-                            )
-                        }
+                            Column(
+                                modifier = Modifier
+                                    .weight(1.1f)
+                                    .fillMaxHeight(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center
+                            ) {
+                                RotatingVinylDisc(
+                                    context = context,
+                                    uri = item.uri,
+                                    rotationDegrees = effectiveRotation,
+                                    discSize = 195.dp
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = item.title,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFF8FAFC),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                                SimplePlaybackBlock(
+                                    exoPlayer = exoPlayer,
+                                    isPlaying = isPlaying,
+                                    currentPositionMs = currentPositionMs,
+                                    durationMs = durationMs,
+                                    onTogglePlayPause = onTogglePlayPause,
+                                    onPlayPrevious = onPlayPrevious,
+                                    onPlayNext = onPlayNext
+                                )
+                            }
 
-                        Surface(
-                            color = Color(0x800A2242),
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                        ) {
-                            LyricsOrEmptyActionsSection(
-                                hasLyrics = hasLyrics,
-                                parsedLyrics = parsedLyrics,
-                                activeLineIndex = activeLineIndex,
-                                statusMessage = statusMessage,
-                                onSearchOnline = { searchLyricsOnline(context, item.title) },
-                                onOpenPasteDialog = {
-                                    val clip = clipboardManager.getText()?.text
-                                    draftLyrics = if (!clip.isNullOrBlank()) clip else (savedLyricsText ?: "")
-                                    showPasteDialog = true
-                                },
-                                onClearSavedLyrics = {
-                                    val prefs = context.getSharedPreferences(LYRICS_PREFS_NAME, Context.MODE_PRIVATE)
-                                    prefs.edit().remove(lyricsKeyFor(item)).apply()
-                                    savedLyricsText = null
-                                    statusMessage = "تم حذف Lyrics المحفوظة"
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                Surface(
+                                    color = Color(0x800A2242),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                ) {
+                                    SmoothLyricsSection(
+                                        hasLyrics = hasLyrics,
+                                        parsedLyrics = parsedLyrics,
+                                        activeLineIndex = activeLineIndex,
+                                        statusMessage = statusMessage,
+                                        onSearchOnline = { searchLyricsOnline(context, item.title) },
+                                        onOpenPasteDialog = {
+                                            val clip = clipboardManager.getText()?.text
+                                            draftLyrics = if (!clip.isNullOrBlank()) clip else (savedLyricsText ?: "")
+                                            showPasteDialog = true
+                                        },
+                                        onClearSavedLyrics = {
+                                            val prefs = context.getSharedPreferences(LYRICS_PREFS_NAME, Context.MODE_PRIVATE)
+                                            prefs.edit().remove(lyricsKeyFor(item)).apply()
+                                            savedLyricsText = null
+                                            statusMessage = "تم حذف Lyrics المحفوظة"
+                                        }
+                                    )
                                 }
-                            )
+                            }
                         }
                     }
                 } else {
+                    // الوضع الطولي: صورة أكبر في الأعلى، واسم الأغنية تحتها، وشريط تشغيل بسيط، وكلمات متحركة بانسيابية
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -626,7 +640,7 @@ fun FullPlayerScreen(
                         SongArtworkView(
                             context = context,
                             uri = item.uri,
-                            size = 245.dp,
+                            size = 285.dp,
                             cornerRadius = 18.dp,
                             fullWidth = true
                         )
@@ -648,18 +662,14 @@ fun FullPlayerScreen(
                         )
 
                         Spacer(modifier = Modifier.height(4.dp))
-                        PlaybackControlsBlock(
+                        SimplePlaybackBlock(
                             exoPlayer = exoPlayer,
                             isPlaying = isPlaying,
                             currentPositionMs = currentPositionMs,
                             durationMs = durationMs,
-                            boostPercent = boostPercent,
-                            onBoostPercentChange = onBoostPercentChange,
                             onTogglePlayPause = onTogglePlayPause,
                             onPlayPrevious = onPlayPrevious,
-                            onPlayNext = onPlayNext,
-                            onClosePlayer = onClosePlayer,
-                            compact = false
+                            onPlayNext = onPlayNext
                         )
 
                         Spacer(modifier = Modifier.height(6.dp))
@@ -670,7 +680,7 @@ fun FullPlayerScreen(
                                 .fillMaxWidth()
                                 .weight(1f)
                         ) {
-                            LyricsOrEmptyActionsSection(
+                            SmoothLyricsSection(
                                 hasLyrics = hasLyrics,
                                 parsedLyrics = parsedLyrics,
                                 activeLineIndex = activeLineIndex,
@@ -687,6 +697,86 @@ fun FullPlayerScreen(
                                     savedLyricsText = null
                                     statusMessage = "تم حذف Lyrics المحفوظة"
                                 }
+                            )
+                        }
+                    }
+                }
+
+                // منطقة إيماءة على اليمين: سحب من الأسفل للأعلى (أو العكس) لإظهار وضبط زيادة الصوت حتى 200%
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight(0.75f)
+                        .width(44.dp)
+                        .pointerInput(boostPercent) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    dragAccumulatedY = 0f
+                                    showRightBoostIndicator = true
+                                    boostHideCounter += 1
+                                },
+                                onDragEnd = {
+                                    dragAccumulatedY = 0f
+                                    boostHideCounter += 1
+                                },
+                                onDragCancel = {
+                                    dragAccumulatedY = 0f
+                                    boostHideCounter += 1
+                                },
+                                onVerticalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    adjustBoostFromRightGesture(dragAmount.y)
+                                }
+                            )
+                        }
+                )
+
+                AnimatedVisibility(
+                    visible = showRightBoostIndicator,
+                    enter = fadeIn(animationSpec = tween(160)),
+                    exit = fadeOut(animationSpec = tween(350)),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 10.dp)
+                ) {
+                    val progress = ((boostPercent - 100).coerceIn(0, 100)) / 100f
+                    Surface(
+                        color = Color(0xE6081C36),
+                        shape = RoundedCornerShape(14.dp),
+                        tonalElevation = 6.dp
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.VolumeUp,
+                                contentDescription = null,
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Box(
+                                contentAlignment = Alignment.BottomCenter,
+                                modifier = Modifier
+                                    .width(6.dp)
+                                    .height(110.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(Color(0x337DD3FC))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(progress.coerceIn(0.04f, 1f))
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(Color(0xFF38BDF8))
+                                )
+                            }
+                            Text(
+                                text = "$boostPercent%",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF8FAFC)
                             )
                         }
                     }
@@ -723,8 +813,8 @@ private fun RotatingVinylDisc(
         SongArtworkView(
             context = context,
             uri = uri,
-            size = discSize * 0.62f,
-            cornerRadius = discSize * 0.31f
+            size = discSize * 0.65f,
+            cornerRadius = discSize * 0.325f
         )
         Box(
             modifier = Modifier
@@ -737,43 +827,79 @@ private fun RotatingVinylDisc(
 }
 
 @Composable
-private fun PlaybackControlsBlock(
+private fun SimplePlaybackBlock(
     exoPlayer: ExoPlayer,
     isPlaying: Boolean,
     currentPositionMs: Long,
     durationMs: Long,
-    boostPercent: Int,
-    onBoostPercentChange: (Int) -> Unit,
     onTogglePlayPause: () -> Unit,
     onPlayPrevious: () -> Unit,
-    onPlayNext: () -> Unit,
-    onClosePlayer: () -> Unit,
-    compact: Boolean
+    onPlayNext: () -> Unit
 ) {
     val safeDuration = durationMs.coerceAtLeast(1L)
     val clampedPos = currentPositionMs.coerceIn(0L, safeDuration)
+    val fraction = if (durationMs > 0L) (clampedPos.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f) else 0f
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Slider(
-            value = clampedPos.toFloat(),
-            onValueChange = { newPos -> exoPlayer.seekTo(newPos.toLong()) },
-            valueRange = 0f..safeDuration.toFloat(),
-            modifier = Modifier.fillMaxWidth()
-        )
+        // خط بسيط يمتلئ باللون حتى نهاية الأغنية دون أي مقبض متحرك
+        Box(
+            contentAlignment = Alignment.CenterStart,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(22.dp)
+                .pointerInput(safeDuration) {
+                    detectTapGestures { offset ->
+                        val ratio = (offset.x / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        exoPlayer.seekTo((ratio * safeDuration).toLong())
+                    }
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0x337DD3FC))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(Color(0xFF38BDF8))
+            )
+        }
+
+        // المدة التي مرت في أوله، ومدة الأغنية في آخره
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = formatTimeMs(clampedPos),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFCBD5E1)
+            )
+            Text(
+                text = formatTimeMs(durationMs),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFF94A3B8)
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
 
         Row(
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onPlayPrevious) {
                 Icon(Icons.Default.SkipPrevious, contentDescription = "السابق", tint = Color(0xFF7DD3FC))
-            }
-
-            IconButton(onClick = { exoPlayer.seekTo((clampedPos - 10_000L).coerceAtLeast(0L)) }) {
-                Icon(Icons.Default.Replay10, contentDescription = "رجوع 10 ثوانٍ", tint = Color(0xFF7DD3FC))
             }
 
             FilledIconButton(
@@ -782,7 +908,7 @@ private fun PlaybackControlsBlock(
                     containerColor = Color(0xFF38BDF8),
                     contentColor = Color(0xFF04101E)
                 ),
-                modifier = Modifier.size(if (compact) 46.dp else 54.dp)
+                modifier = Modifier.size(50.dp)
             ) {
                 Icon(
                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -790,53 +916,15 @@ private fun PlaybackControlsBlock(
                 )
             }
 
-            IconButton(onClick = { exoPlayer.seekTo((clampedPos + 10_000L).coerceAtMost(safeDuration)) }) {
-                Icon(Icons.Default.Forward10, contentDescription = "تقديم 10 ثوانٍ", tint = Color(0xFF7DD3FC))
-            }
-
             IconButton(onClick = onPlayNext) {
                 Icon(Icons.Default.SkipNext, contentDescription = "التالي", tint = Color(0xFF7DD3FC))
-            }
-
-            IconButton(onClick = onClosePlayer) {
-                Icon(Icons.Default.Close, contentDescription = "إيقاف وإغلاق", tint = Color(0xFFF87171))
-            }
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp)
-        ) {
-            Text(
-                text = "${boostPercent}%",
-                style = MaterialTheme.typography.labelMedium,
-                color = if (boostPercent > 100) Color(0xFF38BDF8) else Color(0xFFCBD5E1)
-            )
-            Slider(
-                value = boostPercent.toFloat(),
-                onValueChange = { onBoostPercentChange(it.toInt()) },
-                valueRange = 100f..300f,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp)
-            )
-            TextButton(
-                onClick = { onBoostPercentChange(if (boostPercent == 300) 100 else 300) }
-            ) {
-                Text(
-                    text = if (boostPercent == 300) "100%" else "300%",
-                    color = Color(0xFF7DD3FC),
-                    fontWeight = FontWeight.Bold
-                )
             }
         }
     }
 }
 
 @Composable
-private fun LyricsOrEmptyActionsSection(
+private fun SmoothLyricsSection(
     hasLyrics: Boolean,
     parsedLyrics: List<LyricLine>,
     activeLineIndex: Int,
@@ -845,6 +933,18 @@ private fun LyricsOrEmptyActionsSection(
     onOpenPasteDialog: () -> Unit,
     onClearSavedLyrics: () -> Unit
 ) {
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(activeLineIndex, hasLyrics) {
+        if (hasLyrics && activeLineIndex >= 0 && activeLineIndex < parsedLyrics.size) {
+            val targetIndex = (activeLineIndex - 1).coerceAtLeast(0)
+            try {
+                listState.animateScrollToItem(index = targetIndex)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -886,8 +986,9 @@ private fun LyricsOrEmptyActionsSection(
 
         if (hasLyrics) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 itemsIndexed(parsedLyrics) { index, line ->
                     val isCurrent = index == activeLineIndex
