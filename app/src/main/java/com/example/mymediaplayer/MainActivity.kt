@@ -34,7 +34,7 @@ private class AudioBoostController {
     private var targetPercent: Int = 100
 
     fun applyBoost(audioSessionId: Int, percent: Int) {
-        targetPercent = percent.coerceIn(100, 300)
+        targetPercent = percent.coerceIn(100, 200)
         if (audioSessionId != C.AUDIO_SESSION_ID_UNSET && audioSessionId != 0) {
             if (currentSessionId != audioSessionId || enhancer == null) {
                 release()
@@ -46,7 +46,7 @@ private class AudioBoostController {
                 }
             }
         }
-        val extraGainMb = ((targetPercent - 100) * 15).coerceAtLeast(0)
+        val extraGainMb = ((targetPercent - 100) * 12).coerceAtLeast(0)
         enhancer?.let { fx ->
             try {
                 fx.setTargetGain(extraGainMb)
@@ -93,7 +93,6 @@ class MainActivity : ComponentActivity() {
                 .build()
             setAudioAttributes(attrs, true)
             setHandleAudioBecomingNoisy(true)
-            // الحفاظ على مسار الاستريو الكامل دون دمج قنوات اليمين واليسار في أحادي
             skipSilenceEnabled = false
         }
         exoPlayerInstance = player
@@ -139,7 +138,7 @@ class MainActivity : ComponentActivity() {
                     exoPlayer = player,
                     boostPercent = boostPercentState,
                     onBoostPercentChange = { newBoost: Int ->
-                        boostPercentState = newBoost.coerceIn(100, 300)
+                        boostPercentState = newBoost.coerceIn(100, 200)
                         audioBoostController.applyBoost(player.audioSessionId, boostPercentState)
                     },
                     onRequestPermission = { requestMediaPermissionsIfNeeded() }
