@@ -307,7 +307,6 @@ fun FullPlayerScreen(
     val clipboardManager = LocalClipboardManager.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    // مؤشر زيادة الصوت (حتى 200%) يظهر فقط عند السحب على اليمين ثم يختفي تلقائياً
     var showRightBoostIndicator by remember { mutableStateOf(false) }
     var boostHideCounter by remember { mutableIntStateOf(0) }
     var dragAccumulatedY by remember { mutableFloatStateOf(0f) }
@@ -320,7 +319,6 @@ fun FullPlayerScreen(
     }
 
     fun adjustBoostFromRightGesture(deltaY: Float) {
-        // السحب للأعلى (deltaY سالب) يزيد الصوت حتى 200%، والسحب للأسفل يقلله حتى 100%
         dragAccumulatedY += (-deltaY)
         val stepPx = 18f
         if (kotlin.math.abs(dragAccumulatedY) >= stepPx) {
@@ -333,7 +331,6 @@ fun FullPlayerScreen(
         }
     }
 
-    // في الوضع العرضي للفيديو: بعرض الشاشة (ملء الشاشة بالكامل)
     if (item.isVideo && isLandscape) {
         Box(
             modifier = Modifier
@@ -483,7 +480,6 @@ fun FullPlayerScreen(
         Scaffold(
             containerColor = Color.Transparent,
             bottomBar = {
-                // صف بسيط يشبه قائمة يحتوي على سهم الرجوع فقط
                 Surface(
                     color = Color(0xE60B2242),
                     contentColor = Color(0xFFF8FAFC),
@@ -556,7 +552,6 @@ fun FullPlayerScreen(
                         )
                     }
                 } else if (isLandscape) {
-                    // الوضع العرضي: الأسطوانة مكبّرة على اليسار، والكلمات على اليمين
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Row(
                             modifier = Modifier
@@ -630,7 +625,6 @@ fun FullPlayerScreen(
                         }
                     }
                 } else {
-                    // الوضع الطولي: صورة أكبر في الأعلى، واسم الأغنية تحتها، وشريط تشغيل بسيط، وكلمات متحركة بانسيابية
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -702,7 +696,6 @@ fun FullPlayerScreen(
                     }
                 }
 
-                // منطقة إيماءة على اليمين: سحب من الأسفل للأعلى (أو العكس) لإظهار وضبط زيادة الصوت حتى 200%
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
@@ -723,7 +716,7 @@ fun FullPlayerScreen(
                                     dragAccumulatedY = 0f
                                     boostHideCounter += 1
                                 },
-                                onVerticalDrag = { change, dragAmount ->
+                                onDrag = { change, dragAmount ->
                                     change.consume()
                                     adjustBoostFromRightGesture(dragAmount.y)
                                 }
@@ -846,7 +839,6 @@ private fun SimplePlaybackBlock(
             .padding(horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // خط بسيط يمتلئ باللون حتى نهاية الأغنية دون أي مقبض متحرك
         Box(
             contentAlignment = Alignment.CenterStart,
             modifier = Modifier
@@ -875,7 +867,6 @@ private fun SimplePlaybackBlock(
             )
         }
 
-        // المدة التي مرت في أوله، ومدة الأغنية في آخره
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
