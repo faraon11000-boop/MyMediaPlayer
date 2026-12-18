@@ -3,14 +3,18 @@ package com.example.mymediaplayer
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Size
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,7 +38,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -173,7 +179,7 @@ private fun extractUslltFromMp3Stream(input: InputStream): String? {
     }
 
     while (pos + 10 <= totalRead) {
-        val frameId = String(tagBytes, pos, 4, Charsets.ISO_8859-1)
+        val frameId = String(tagBytes, pos, 4, Charsets.ISO_8859_1)
         if (frameId.all { it == '\u0000' }) break
 
         val frameSize = if (majorVersion == 4) {
@@ -288,6 +294,82 @@ private fun searchLyricsOnline(context: Context, songTitle: String) {
     }
 }
 
+@Composable
+fun SongArtworkView(
+    context: Context,
+    uri: Uri,
+    size: Dp,
+    cornerRadius: Dp,
+    isVideo: Boolean = false,
+    fullWidth: Boolean = false
+) {
+    var bitmap by remember(uri, isVideo) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(uri, isVideo) {
+        bitmap = withContext(Dispatchers.IO) {
+            try {
+                if (isVideo && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    context.contentResolver.loadThumbnail(uri, Size(512, 512), null)
+                } else {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(context, uri)
+                        val art = retriever.embeddedPicture
+                        if (art != null) {
+                            BitmapFactory.decodeByteArray(art, 0, art.size)
+                        } else if (isVideo) {
+                            retriever.frameAtTime
+                        } else {
+                            null
+                        }
+                    } finally {
+                        try {
+                            retriever.release()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    val shape = RoundedCornerShape(cornerRadius)
+    val mod = if (fullWidth) {
+        Modifier
+            .fillMaxWidth()
+            .height(size)
+            .clip(shape)
+    } else {
+        Modifier
+            .size(size)
+            .clip(shape)
+    }
+
+    val bmp = bitmap
+    if (bmp != null) {
+        Image(
+            bitmap = bmp.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = mod
+        )
+    } else {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = mod.background(Color(0xFF102A4C))
+        ) {
+            Icon(
+                imageVector = if (isVideo) Icons.Default.Movie else Icons.Default.MusicNote,
+                contentDescription = null,
+                tint = Color(0xFF7DD3FC),
+                modifier = Modifier.size(if (size < 70.dp) 24.dp else 56.dp)
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FullPlayerScreen(
@@ -308,5 +390,3 @@ fun FullPlayerScreen(
     val clipboardManager = LocalClipboardManager.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-    var showRightBoostIndicator by remember { mutableStateOf(false) }
-    var boostHide
