@@ -202,7 +202,7 @@ fun MainScreen(
         )
     )
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Scaffold(
             containerColor = Color.Transparent,
             topBar = {
@@ -486,7 +486,7 @@ private fun FolderListView(
                         )
                     }
                     Icon(
-                        imageVector = Icons.Default.ChevronLeft,
+                        imageVector = Icons.Default.ChevronRight,
                         contentDescription = null,
                         tint = Color(0xFF7DD3FC)
                     )
