@@ -226,25 +226,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             } else {
-                // اربط هنا معاملات MainScreen الفعلية في مشروعك إذا اختلفت أسماؤها
                 MainScreen(
-                    items = mediaItems,
-                    currentIndex = currentIndex,
-                    isPlaying = isPlaying,
-                    boostPercent = boostPercent,
-                    onBoostPercentChange = { nextBoost ->
-                        val clamped = nextBoost.coerceIn(MIN_BOOST_PERCENT, MAX_BOOST_PERCENT)
-                        boostPercent = clamped
-                        applyStereoBoost(exoPlayer.audioSessionId, clamped)
-                    },
-                    onSelectItem = { selected ->
-                        playItem(selected, openFull = true)
-                    },
-                    onOpenFullPlayer = {
-                        if (currentItem != null) {
-                            showFullPlayer = true
-                        }
-                    }
+                    allMedia = mediaItems,
+                    externalItem = currentItem,
+                    exoPlayer = exoPlayer,
+                    onRequestPermission = { requestMediaPermissions() }
                 )
             }
         }
