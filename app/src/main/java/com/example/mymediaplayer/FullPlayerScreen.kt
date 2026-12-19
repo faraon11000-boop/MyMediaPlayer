@@ -118,6 +118,9 @@ import java.util.Locale
 
 private const val LYRICS_PREFS_NAME = "saved_song_lyrics_prefs"
 private const val UNTIMED_LINE_STEP_MS = 6_500L
+private const val DEFAULT_INTRO_OFFSET_MS = -8_000L
+private const val MIN_BOOST_PERCENT = 100
+private const val MAX_BOOST_PERCENT = 250
 
 private fun lyricsKeyFor(item: MediaItemModel): String = "lyrics_${item.uri}"
 
@@ -466,7 +469,7 @@ fun FullPlayerScreen(
         if (kotlin.math.abs(dragAccumulatedY) >= stepPx) {
             val steps = (dragAccumulatedY / stepPx).toInt()
             dragAccumulatedY -= steps * stepPx
-            val nextPercent = (boostPercent + steps * 5).coerceIn(100, 200)
+            val nextPercent = (boostPercent + steps * 5).coerceIn(MIN_BOOST_PERCENT, MAX_BOOST_PERCENT)
             onBoostPercentChange(nextPercent)
             showRightBoostIndicator = true
             boostHideCounter += 1
@@ -513,7 +516,7 @@ fun FullPlayerScreen(
     var savedLyricsText by remember(item.uri) {
         mutableStateOf(loadSavedLyrics(context, item))
     }
-    var lyricsOffsetMs by remember(item.uri) { mutableLongStateOf(0L) }
+    var lyricsOffsetMs by remember(item.uri) { mutableLongStateOf(DEFAULT_INTRO_OFFSET_MS) }
 
     LaunchedEffect(item.uri) {
         if (savedLyricsText.isNullOrBlank() && !item.isVideo) {
@@ -603,7 +606,7 @@ fun FullPlayerScreen(
                             if (draftLyrics.isNotBlank()) {
                                 saveLyricsForSong(context, item, draftLyrics)
                                 savedLyricsText = draftLyrics.trim()
-                                lyricsOffsetMs = 0L
+                                lyricsOffsetMs = DEFAULT_INTRO_OFFSET_MS
                                 showPasteDialog = false
                                 statusMessage = "تم حفظ Lyrics بنجاح"
                             }
@@ -764,7 +767,7 @@ fun FullPlayerScreen(
                                             val prefs = context.getSharedPreferences(LYRICS_PREFS_NAME, Context.MODE_PRIVATE)
                                             prefs.edit().remove(lyricsKeyFor(item)).apply()
                                             savedLyricsText = null
-                                            lyricsOffsetMs = 0L
+                                            lyricsOffsetMs = DEFAULT_INTRO_OFFSET_MS
                                             statusMessage = "تم حذف Lyrics المحفوظة"
                                         }
                                     )
@@ -839,7 +842,7 @@ fun FullPlayerScreen(
                                     val prefs = context.getSharedPreferences(LYRICS_PREFS_NAME, Context.MODE_PRIVATE)
                                     prefs.edit().remove(lyricsKeyFor(item)).apply()
                                     savedLyricsText = null
-                                    lyricsOffsetMs = 0L
+                                    lyricsOffsetMs = DEFAULT_INTRO_OFFSET_MS
                                     statusMessage = "تم حذف Lyrics المحفوظة"
                                 }
                             )
@@ -847,8 +850,8 @@ fun FullPlayerScreen(
                     }
                 }
 
-                val handleTopPadding = if (isLandscape) 24.dp else 235.dp
-                val barTopPadding = if (isLandscape) 16.dp else 185.dp
+                val handleTopPadding = if (isLandscape) 40.dp else 340.dp
+                val barTopPadding = if (isLandscape) 20.dp else 165.dp
 
                 if (!showRightBoostIndicator) {
                     Surface(
@@ -911,8 +914,8 @@ fun FullPlayerScreen(
                         .align(Alignment.TopEnd)
                         .padding(top = barTopPadding, end = 10.dp)
                 ) {
-                    val clampedBoost = boostPercent.coerceIn(100, 200)
-                    val progress = (clampedBoost - 100) / 100f
+                    val clampedBoost = boostPercent.coerceIn(MIN_BOOST_PERCENT, MAX_BOOST_PERCENT)
+                    val progress = (clampedBoost - MIN_BOOST_PERCENT) / (MAX_BOOST_PERCENT - MIN_BOOST_PERCENT).toFloat()
                     val barHeight = 235.dp
 
                     Surface(
@@ -940,8 +943,8 @@ fun FullPlayerScreen(
                                     .pointerInput(Unit) {
                                         detectTapGestures { offset ->
                                             val ratio = 1f - (offset.y / size.height.toFloat().coerceAtLeast(1f))
-                                            val nextBoost = (100f + ratio.coerceIn(0f, 1f) * 100f).toInt()
-                                            onBoostPercentChange(nextBoost.coerceIn(100, 200))
+                                            val nextBoost = (MIN_BOOST_PERCENT + ratio.coerceIn(0f, 1f) * (MAX_BOOST_PERCENT - MIN_BOOST_PERCENT)).toInt()
+                                            onBoostPercentChange(nextBoost.coerceIn(MIN_BOOST_PERCENT, MAX_BOOST_PERCENT))
                                             boostHideCounter += 1
                                         }
                                     }
@@ -953,8 +956,8 @@ fun FullPlayerScreen(
                                             onDrag = { change, _ ->
                                                 change.consume()
                                                 val ratio = 1f - (change.position.y / size.height.toFloat().coerceAtLeast(1f))
-                                                val nextBoost = (100f + ratio.coerceIn(0f, 1f) * 100f).toInt()
-                                                onBoostPercentChange(nextBoost.coerceIn(100, 200))
+                                                val nextBoost = (MIN_BOOST_PERCENT + ratio.coerceIn(0f, 1f) * (MAX_BOOST_PERCENT - MIN_BOOST_PERCENT)).toInt()
+                                                onBoostPercentChange(nextBoost.coerceIn(MIN_BOOST_PERCENT, MAX_BOOST_PERCENT))
                                                 boostHideCounter += 1
                                             }
                                         )
