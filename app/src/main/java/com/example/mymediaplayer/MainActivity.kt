@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.ContentUris
 import android.content.pm.PackageManager
 import android.media.audiofx.LoudnessEnhancer
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
@@ -14,7 +13,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -317,9 +315,6 @@ private fun MediaLibraryScreen(
                             shape = RoundedCornerShape(12.dp)
                         )
                         .padding(10.dp)
-                        .then(
-                            Modifier
-                        )
                 ) {
                     SongArtworkView(
                         context = context,
@@ -371,6 +366,7 @@ private suspend fun loadLocalMedia(activity: ComponentActivity): List<MediaItemM
         val audioProjection = arrayOf(
             MediaStore.Audio.Media._ID,
             MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.DATA
         )
         activity.contentResolver.query(
@@ -382,18 +378,22 @@ private suspend fun loadLocalMedia(activity: ComponentActivity): List<MediaItemM
         )?.use { cursor ->
             val idIdx = cursor.getColumnIndex(MediaStore.Audio.Media._ID)
             val titleIdx = cursor.getColumnIndex(MediaStore.Audio.Media.TITLE)
+            val durationIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DURATION)
             val dataIdx = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
             while (cursor.moveToNext()) {
                 val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
                 val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id)
                 val title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty() else "Audio"
+                val durationMs = if (durationIdx >= 0) cursor.getLong(durationIdx).coerceAtLeast(0L) else 0L
                 val path = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
                 val folder = path.takeIf { it.isNotBlank() }?.let { File(it).parentFile?.name } ?: "Audio"
                 results.add(
                     MediaItemModel(
+                        id = id,
                         uri = uri,
                         title = title.ifBlank { "Audio" },
                         folderName = folder,
+                        durationMs = durationMs,
                         isVideo = false
                     )
                 )
@@ -403,6 +403,7 @@ private suspend fun loadLocalMedia(activity: ComponentActivity): List<MediaItemM
         val videoProjection = arrayOf(
             MediaStore.Video.Media._ID,
             MediaStore.Video.Media.TITLE,
+            MediaStore.Video.Media.DURATION,
             MediaStore.Video.Media.DATA
         )
         activity.contentResolver.query(
@@ -414,18 +415,22 @@ private suspend fun loadLocalMedia(activity: ComponentActivity): List<MediaItemM
         )?.use { cursor ->
             val idIdx = cursor.getColumnIndex(MediaStore.Video.Media._ID)
             val titleIdx = cursor.getColumnIndex(MediaStore.Video.Media.TITLE)
+            val durationIdx = cursor.getColumnIndex(MediaStore.Video.Media.DURATION)
             val dataIdx = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
             while (cursor.moveToNext()) {
                 val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
                 val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
                 val title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty() else "Video"
+                val durationMs = if (durationIdx >= 0) cursor.getLong(durationIdx).coerceAtLeast(0L) else 0L
                 val path = if (dataIdx >= 0) cursor.getString(dataIdx).orEmpty() else ""
                 val folder = path.takeIf { it.isNotBlank() }?.let { File(it).parentFile?.name } ?: "Video"
                 results.add(
                     MediaItemModel(
+                        id = id,
                         uri = uri,
                         title = title.ifBlank { "Video" },
                         folderName = folder,
+                        durationMs = durationMs,
                         isVideo = true
                     )
                 )
