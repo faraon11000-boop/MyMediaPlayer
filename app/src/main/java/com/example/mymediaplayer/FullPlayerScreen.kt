@@ -80,6 +80,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -115,6 +116,7 @@ import java.nio.charset.Charset
 import java.util.Locale
 
 private const val LYRICS_PREFS_NAME = "saved_song_lyrics_prefs"
+private const val UNTIMED_LINE_STEP_MS = 6_500L
 
 private fun lyricsKeyFor(item: MediaItemModel): String = "lyrics_${item.uri}"
 
@@ -147,19 +149,24 @@ private fun parseLyricsFallback(raw: String): List<LyricLine> {
         .map { it.trim() }
         .filter { it.isNotBlank() }
         .mapIndexed { idx, lineText ->
-            LyricLine(timeMs = idx * 4_000L, text = lineText)
+            LyricLine(timeMs = idx * UNTIMED_LINE_STEP_MS, text = lineText)
         }
 }
 
-private fun findCurrentLyricLineIndex(lines: List<LyricLine>, positionMs: Long): Int {
+private fun findCurrentLyricLineIndex(lines: List<LyricLine>, effectivePositionMs: Long): Int {
     if (lines.isEmpty()) return -1
-    val timedIndex = try {
-        LyricsParser.getCurrentLineIndex(lines, positionMs)
-    } catch (_: Exception) {
-        -1
+    val hasExplicitTimestamps = lines.zipWithNext().any { (a, b) -> b.timeMs - a.timeMs != UNTIMED_LINE_STEP_MS }
+    if (hasExplicitTimestamps) {
+        val timedIndex = try {
+            LyricsParser.getCurrentLineIndex(lines, effectivePositionMs)
+        } catch (_: Exception) {
+            -1
+        }
+        if (timedIndex >= 0) return timedIndex
     }
-    if (timedIndex >= 0) return timedIndex
-    return (positionMs / 4_000L).toInt().coerceIn(0, lines.lastIndex)
+    return (effectivePositionMs.coerceAtLeast(0L) / UNTIMED_LINE_STEP_MS)
+        .toInt()
+        .coerceIn(0, lines.lastIndex)
 }
 
 private fun decodeId3Text(bytes: ByteArray, offset: Int, length: Int, encoding: Int): String {
@@ -505,6 +512,7 @@ fun FullPlayerScreen(
     var savedLyricsText by remember(item.uri) {
         mutableStateOf(loadSavedLyrics(context, item))
     }
+    var lyricsOffsetMs by remember(item.uri) { mutableLongStateOf(0L) }
 
     LaunchedEffect(item.uri) {
         if (savedLyricsText.isNullOrBlank() && !item.isVideo) {
@@ -524,8 +532,9 @@ fun FullPlayerScreen(
         else savedLyricsText?.takeIf { it.isNotBlank() }?.let { parseLyricsFallback(it) } ?: emptyList()
     }
     val hasLyrics = parsedLyrics.isNotEmpty()
-    val activeLineIndex = remember(currentPositionMs, parsedLyrics) {
-        if (hasLyrics) findCurrentLyricLineIndex(parsedLyrics, currentPositionMs) else -1
+    val effectiveLyricsPositionMs = (currentPositionMs + lyricsOffsetMs).coerceAtLeast(0L)
+    val activeLineIndex = remember(effectiveLyricsPositionMs, parsedLyrics) {
+        if (hasLyrics) findCurrentLyricLineIndex(parsedLyrics, effectiveLyricsPositionMs) else -1
     }
 
     val rawDuration = exoPlayer.duration
@@ -593,6 +602,7 @@ fun FullPlayerScreen(
                             if (draftLyrics.isNotBlank()) {
                                 saveLyricsForSong(context, item, draftLyrics)
                                 savedLyricsText = draftLyrics.trim()
+                                lyricsOffsetMs = 0L
                                 showPasteDialog = false
                                 statusMessage = "تم حفظ Lyrics بنجاح"
                             }
@@ -740,6 +750,8 @@ fun FullPlayerScreen(
                                         hasLyrics = hasLyrics,
                                         parsedLyrics = parsedLyrics,
                                         activeLineIndex = activeLineIndex,
+                                        lyricsOffsetMs = lyricsOffsetMs,
+                                        onAdjustOffset = { deltaMs -> lyricsOffsetMs += deltaMs },
                                         statusMessage = statusMessage,
                                         onSearchOnline = { searchLyricsOnline(context, item.title) },
                                         onOpenPasteDialog = {
@@ -751,6 +763,7 @@ fun FullPlayerScreen(
                                             val prefs = context.getSharedPreferences(LYRICS_PREFS_NAME, Context.MODE_PRIVATE)
                                             prefs.edit().remove(lyricsKeyFor(item)).apply()
                                             savedLyricsText = null
+                                            lyricsOffsetMs = 0L
                                             statusMessage = "تم حذف Lyrics المحفوظة"
                                         }
                                     )
@@ -812,6 +825,8 @@ fun FullPlayerScreen(
                                 hasLyrics = hasLyrics,
                                 parsedLyrics = parsedLyrics,
                                 activeLineIndex = activeLineIndex,
+                                lyricsOffsetMs = lyricsOffsetMs,
+                                onAdjustOffset = { deltaMs -> lyricsOffsetMs += deltaMs },
                                 statusMessage = statusMessage,
                                 onSearchOnline = { searchLyricsOnline(context, item.title) },
                                 onOpenPasteDialog = {
@@ -823,6 +838,7 @@ fun FullPlayerScreen(
                                     val prefs = context.getSharedPreferences(LYRICS_PREFS_NAME, Context.MODE_PRIVATE)
                                     prefs.edit().remove(lyricsKeyFor(item)).apply()
                                     savedLyricsText = null
+                                    lyricsOffsetMs = 0L
                                     statusMessage = "تم حذف Lyrics المحفوظة"
                                 }
                             )
@@ -830,12 +846,16 @@ fun FullPlayerScreen(
                     }
                 }
 
+                val handleTopPadding = if (isLandscape) 24.dp else 235.dp
+                val barTopPadding = if (isLandscape) 16.dp else 185.dp
+
                 if (!showRightBoostIndicator) {
                     Surface(
                         color = Color(0x99081C36),
                         shape = RoundedCornerShape(topStart = 14.dp, bottomStart = 14.dp),
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
+                            .align(Alignment.TopEnd)
+                            .padding(top = handleTopPadding)
                             .clickable {
                                 showRightBoostIndicator = true
                                 boostHideCounter += 1
@@ -887,8 +907,8 @@ fun FullPlayerScreen(
                     enter = fadeIn(animationSpec = tween(160)),
                     exit = fadeOut(animationSpec = tween(350)),
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 10.dp)
+                        .align(Alignment.TopEnd)
+                        .padding(top = barTopPadding, end = 10.dp)
                 ) {
                     val clampedBoost = boostPercent.coerceIn(100, 200)
                     val progress = (clampedBoost - 100) / 100f
@@ -1103,154 +1123,4 @@ private fun SimplePlaybackBlock(
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onPlayPrevious) {
-                Icon(Icons.Default.SkipPrevious, contentDescription = "السابق", tint = Color(0xFF7DD3FC))
-            }
-
-            FilledIconButton(
-                onClick = onTogglePlayPause,
-                colors = IconButtonDefaults.filledIconButtonColors(
-                    containerColor = Color(0xFF38BDF8),
-                    contentColor = Color(0xFF04101E)
-                ),
-                modifier = Modifier.size(50.dp)
-            ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = "تشغيل/إيقاف"
-                )
-            }
-
-            IconButton(onClick = onPlayNext) {
-                Icon(Icons.Default.SkipNext, contentDescription = "التالي", tint = Color(0xFF7DD3FC))
-            }
-        }
-    }
-}
-
-@Composable
-private fun SmoothLyricsSection(
-    hasLyrics: Boolean,
-    parsedLyrics: List<LyricLine>,
-    activeLineIndex: Int,
-    statusMessage: String?,
-    onSearchOnline: () -> Unit,
-    onOpenPasteDialog: () -> Unit,
-    onClearSavedLyrics: () -> Unit
-) {
-    val listState = rememberLazyListState()
-
-    LaunchedEffect(activeLineIndex, hasLyrics) {
-        if (hasLyrics && activeLineIndex >= 0 && activeLineIndex < parsedLyrics.size) {
-            val targetIndex = (activeLineIndex - 1).coerceAtLeast(0)
-            try {
-                listState.animateScrollToItem(index = targetIndex)
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(12.dp)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = "Lyrics",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF7DD3FC),
-                textAlign = TextAlign.Right,
-                modifier = Modifier.weight(1f)
-            )
-            if (hasLyrics) {
-                IconButton(onClick = onOpenPasteDialog, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.Edit, contentDescription = "تعديل Lyrics", tint = Color(0xFF7DD3FC))
-                }
-                IconButton(onClick = onClearSavedLyrics, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = "حذف Lyrics", tint = Color(0xFFF87171))
-                }
-            }
-        }
-
-        if (statusMessage != null) {
-            Text(
-                text = statusMessage,
-                style = MaterialTheme.typography.labelSmall,
-                color = Color(0xFF38BDF8),
-                textAlign = TextAlign.Right,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 4.dp)
-            )
-        }
-
-        if (hasLyrics) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                itemsIndexed(parsedLyrics) { index, line ->
-                    val isCurrent = index == activeLineIndex
-                    Text(
-                        text = line.text,
-                        style = if (isCurrent) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                        color = if (isCurrent) Color(0xFF38BDF8) else Color(0xFFE2E8F0),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "لا توجد Lyrics محفوظة لهذه الأغنية",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color(0xFFCBD5E1),
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        onClick = onSearchOnline,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF0284C7),
-                            contentColor = Color.White
-                        )
-                    ) {
-                        Icon(Icons.Default.Search, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("بحث عن Lyrics", maxLines = 1, softWrap = false)
-                    }
-
-                    FilledTonalButton(
-                        onClick = onOpenPasteDialog,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = Color(0xFF133B6E),
-                            contentColor = Color(0xFFE0F2FE)
-                        )
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = "لصق Lyrics")
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("لصق وحفظ", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        }
-    }
-}
+            verticalAlignment = Alignment.CenterVert
