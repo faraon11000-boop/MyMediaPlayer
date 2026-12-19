@@ -117,8 +117,8 @@ import java.nio.charset.Charset
 import java.util.Locale
 
 private const val LYRICS_PREFS_NAME = "saved_song_lyrics_prefs"
-private const val UNTIMED_LINE_STEP_MS = 6_500L
-private const val DEFAULT_INTRO_OFFSET_MS = -8_000L
+private const val UNTIMED_LINE_STEP_MS = 7_200L
+private const val DEFAULT_INTRO_OFFSET_MS = -12_000L
 private const val MIN_BOOST_PERCENT = 100
 private const val MAX_BOOST_PERCENT = 250
 
@@ -850,8 +850,8 @@ fun FullPlayerScreen(
                     }
                 }
 
-                val handleTopPadding = if (isLandscape) 40.dp else 340.dp
-                val barTopPadding = if (isLandscape) 20.dp else 165.dp
+                val handleTopPadding = if (isLandscape) 24.dp else 235.dp
+                val barTopPadding = if (isLandscape) 16.dp else 165.dp
 
                 if (!showRightBoostIndicator) {
                     Surface(
@@ -898,7 +898,7 @@ fun FullPlayerScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "$boostPercent%",
+                                text = "${boostPercent.coerceIn(MIN_BOOST_PERCENT, MAX_BOOST_PERCENT)}%",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color(0xFFE2E8F0)
                             )
