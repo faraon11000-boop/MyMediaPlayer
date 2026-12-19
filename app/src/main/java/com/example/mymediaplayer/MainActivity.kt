@@ -230,6 +230,12 @@ class MainActivity : ComponentActivity() {
                     allMedia = mediaItems,
                     externalItem = currentItem,
                     exoPlayer = exoPlayer,
+                    boostPercent = boostPercent,
+                    onBoostPercentChange = { nextBoost ->
+                        val clamped = nextBoost.coerceIn(MIN_BOOST_PERCENT, MAX_BOOST_PERCENT)
+                        boostPercent = clamped
+                        applyStereoBoost(exoPlayer.audioSessionId, clamped)
+                    },
                     onRequestPermission = { requestMediaPermissions() }
                 )
             }
