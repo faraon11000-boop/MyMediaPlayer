@@ -1,6 +1,7 @@
 package com.example.mymediaplayer
 
 import android.content.Context
+import android.os.Bundle
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -23,6 +24,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
@@ -33,9 +40,12 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -47,11 +57,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,14 +79,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import kotlinx.coroutines.delay
 import java.util.Locale
 
 private enum class BottomTab {
-    SONGS, VIDEOS, FOLDERS, FAVORITES
+    SONGS, VIDEOS, FOLDERS, PLAYLISTS, FAVORITES
 }
 
 private fun formatDuration(ms: Long): String {
@@ -83,48 +96,104 @@ private fun formatDuration(ms: Long): String {
     return String.format(Locale.US, "%02d:%02d", totalSec / 60L, totalSec % 60L)
 }
 
-private fun mediaKey(item: MediaItemModel): String = "${item.isVideo}_${item.id}"
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
     allMedia: List<MediaItemModel>,
     externalItem: MediaItemModel?,
-    exoPlayer: ExoPlayer,
+    exoPlayer: Player,
     boostPercent: Int,
     onBoostPercentChange: (Int) -> Unit,
     onRequestPermission: () -> Unit
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("media_player_prefs", Context.MODE_PRIVATE) }
+    val favPrefs = remember { context.getSharedPreferences("media_player_prefs", Context.MODE_PRIVATE) }
 
     var bottomTab by remember { mutableStateOf(BottomTab.SONGS) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
-    var currentIndex by remember { mutableIntStateOf(-1) }
+
+    var currentMediaKey by remember { mutableStateOf(exoPlayer.currentMediaItem?.mediaId) }
     var isPlaying by remember { mutableStateOf(exoPlayer.isPlaying) }
     var currentPositionMs by remember { mutableLongStateOf(exoPlayer.currentPosition.coerceAtLeast(0L)) }
     var showFullPlayer by remember { mutableStateOf(false) }
 
     var favoriteKeys by remember {
-        mutableStateOf(prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet())
+        mutableStateOf(favPrefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet())
     }
+    var playlists by remember {
+        mutableStateOf(PlaylistRepository.loadPlaylists(context))
+    }
+
+    val timerRemainingSec by PlaybackStateBridge.sleepTimerRemainingSec.collectAsState()
+    var showTimerDialog by remember { mutableStateOf(false) }
+    var playlistTargetItem by remember { mutableStateOf<MediaItemModel?>(null) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var renamePlaylistTarget by remember { mutableStateOf<PlaylistModel?>(null) }
+    var playlistNameDraft by remember { mutableStateOf("") }
 
     fun toggleFavorite(item: MediaItemModel) {
-        val key = mediaKey(item)
+        val key = mediaItemKey(item)
         val updated = if (key in favoriteKeys) favoriteKeys - key else favoriteKeys + key
         favoriteKeys = updated
-        prefs.edit().putStringSet("favorites", updated).apply()
+        favPrefs.edit().putStringSet("favorites", updated).apply()
     }
 
-    LaunchedEffect(externalItem, allMedia) {
-        if (externalItem != null && allMedia.isNotEmpty()) {
-            val idx = allMedia.indexOfFirst {
-                it.id == externalItem.id && it.isVideo == externalItem.isVideo
+    fun playQueue(queue: List<MediaItemModel>, startItem: MediaItemModel, openFull: Boolean) {
+        val startIndex = queue.indexOfFirst { mediaItemKey(it) == mediaItemKey(startItem) }
+        if (startIndex < 0) return
+        val mediaItems = queue.map { toExoMediaItem(it) }
+        exoPlayer.setMediaItems(mediaItems, startIndex, 0L)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+        currentMediaKey = mediaItemKey(startItem)
+        if (openFull) {
+            showFullPlayer = true
+        }
+    }
+
+    fun playPreviousTrack() {
+        if (exoPlayer.hasPreviousMediaItem()) {
+            exoPlayer.seekToPreviousMediaItem()
+        } else if (exoPlayer.mediaItemCount > 0) {
+            exoPlayer.seekTo(exoPlayer.mediaItemCount - 1, 0L)
+        }
+    }
+
+    fun playNextTrack() {
+        if (exoPlayer.hasNextMediaItem()) {
+            exoPlayer.seekToNextMediaItem()
+        } else if (exoPlayer.mediaItemCount > 0) {
+            exoPlayer.seekTo(0, 0L)
+        }
+    }
+
+    fun closePlayerAndNotification() {
+        PlaybackStateBridge.cancelSleepTimer()
+        val controller = exoPlayer as? MediaController
+        if (controller != null) {
+            controller.sendCustomCommand(
+                SessionCommand(PlaybackService.ACTION_CLOSE_PLAYER, Bundle.EMPTY),
+                Bundle.EMPTY
+            )
+        } else {
+            exoPlayer.pause()
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+        }
+        currentMediaKey = null
+        showFullPlayer = false
+    }
+
+    LaunchedEffect(externalItem) {
+        if (externalItem != null) {
+            val queue = if (allMedia.any { mediaItemKey(it) == mediaItemKey(externalItem) }) {
+                allMedia
+            } else {
+                listOf(externalItem)
             }
-            if (idx >= 0) {
-                currentIndex = idx
-            }
+            playQueue(queue, externalItem, openFull = true)
         }
     }
 
@@ -135,6 +204,7 @@ fun MainScreen(
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                currentMediaKey = mediaItem?.mediaId
                 currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             }
         }
@@ -142,12 +212,21 @@ fun MainScreen(
         try {
             while (true) {
                 isPlaying = exoPlayer.isPlaying
+                currentMediaKey = exoPlayer.currentMediaItem?.mediaId
                 currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 delay(300L)
             }
         } finally {
             exoPlayer.removeListener(listener)
         }
+    }
+
+    val mediaByKey = remember(allMedia) {
+        allMedia.associateBy { mediaItemKey(it) }
+    }
+
+    val selectedPlaylist = remember(playlists, selectedPlaylistId) {
+        playlists.firstOrNull { it.id == selectedPlaylistId }
     }
 
     val folderGroups = remember(allMedia, searchQuery) {
@@ -161,52 +240,124 @@ fun MainScreen(
             .toSortedMap(String.CASE_INSENSITIVE_ORDER)
     }
 
-    val filteredMedia = remember(allMedia, bottomTab, selectedFolder, searchQuery, favoriteKeys) {
-        allMedia.filter { item ->
-            val matchesTab = when (bottomTab) {
-                BottomTab.SONGS -> !item.isVideo
-                BottomTab.VIDEOS -> item.isVideo
-                BottomTab.FOLDERS -> selectedFolder == null || item.folderName == selectedFolder
-                BottomTab.FAVORITES -> mediaKey(item) in favoriteKeys
+    val filteredMedia = remember(allMedia, bottomTab, selectedFolder, selectedPlaylist, searchQuery, favoriteKeys, mediaByKey) {
+        val baseList = when (bottomTab) {
+            BottomTab.SONGS -> allMedia.filter { !it.isVideo }
+            BottomTab.VIDEOS -> allMedia.filter { it.isVideo }
+            BottomTab.FOLDERS -> {
+                if (selectedFolder == null) emptyList()
+                else allMedia.filter { it.folderName == selectedFolder }
             }
-            val matchesQuery = searchQuery.isBlank() ||
-                item.title.contains(searchQuery, ignoreCase = true) ||
-                item.folderName.contains(searchQuery, ignoreCase = true)
-            matchesTab && matchesQuery
+            BottomTab.PLAYLISTS -> {
+                selectedPlaylist?.itemKeys?.mapNotNull { mediaByKey[it] } ?: emptyList()
+            }
+            BottomTab.FAVORITES -> allMedia.filter { mediaItemKey(it) in favoriteKeys }
+        }
+        if (searchQuery.isBlank()) {
+            baseList
+        } else {
+            baseList.filter {
+                it.title.contains(searchQuery, ignoreCase = true) ||
+                    it.folderName.contains(searchQuery, ignoreCase = true)
+            }
         }
     }
 
-    fun playAtIndex(index: Int, openFull: Boolean) {
-        if (index !in allMedia.indices) return
-        currentIndex = index
-        val target = allMedia[index]
-        exoPlayer.setMediaItem(MediaItem.fromUri(target.uri))
-        exoPlayer.prepare()
-        exoPlayer.playWhenReady = true
-        if (openFull) {
-            showFullPlayer = true
+    val currentItem = remember(currentMediaKey, mediaByKey, externalItem) {
+        currentMediaKey?.let { key ->
+            mediaByKey[key] ?: externalItem?.takeIf { mediaItemKey(it) == key }
         }
     }
 
-    fun playPrevious() {
-        if (allMedia.isNotEmpty()) {
-            val prev = if (currentIndex <= 0) allMedia.lastIndex else currentIndex - 1
-            playAtIndex(prev, openFull = showFullPlayer)
+    if (showTimerDialog) {
+        SleepTimerDialog(
+            remainingSec = timerRemainingSec,
+            onDismiss = { showTimerDialog = false }
+        )
+    }
+
+    playlistTargetItem?.let { target ->
+        AddToPlaylistDialog(
+            context = context,
+            item = target,
+            playlists = playlists,
+            onPlaylistsChanged = { playlists = it },
+            onDismiss = { playlistTargetItem = null }
+        )
+    }
+
+    if (showCreatePlaylistDialog) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            AlertDialog(
+                onDismissRequest = { showCreatePlaylistDialog = false },
+                containerColor = Color(0xFF0C2342),
+                titleContentColor = Color(0xFFF8FAFC),
+                textContentColor = Color(0xFFE2E8F0),
+                title = { Text("إنشاء قائمة تشغيل جديدة") },
+                text = {
+                    OutlinedTextField(
+                        value = playlistNameDraft,
+                        onValueChange = { playlistNameDraft = it },
+                        singleLine = true,
+                        placeholder = { Text("اكتب اسم القائمة...") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        if (playlistNameDraft.isNotBlank()) {
+                            playlists = PlaylistRepository.createPlaylist(context, playlistNameDraft)
+                            playlistNameDraft = ""
+                            showCreatePlaylistDialog = false
+                        }
+                    }) {
+                        Text("إنشاء")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showCreatePlaylistDialog = false }) {
+                        Text("إلغاء", color = Color(0xFF94A3B8))
+                    }
+                }
+            )
         }
     }
 
-    fun playNext() {
-        if (allMedia.isNotEmpty()) {
-            val next = if (currentIndex >= allMedia.lastIndex) 0 else currentIndex + 1
-            playAtIndex(next, openFull = showFullPlayer)
+    renamePlaylistTarget?.let { targetPl ->
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            AlertDialog(
+                onDismissRequest = { renamePlaylistTarget = null },
+                containerColor = Color(0xFF0C2342),
+                titleContentColor = Color(0xFFF8FAFC),
+                textContentColor = Color(0xFFE2E8F0),
+                title = { Text("تعديل اسم القائمة") },
+                text = {
+                    OutlinedTextField(
+                        value = playlistNameDraft,
+                        onValueChange = { playlistNameDraft = it },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        if (playlistNameDraft.isNotBlank()) {
+                            playlists = PlaylistRepository.renamePlaylist(context, targetPl.id, playlistNameDraft)
+                            playlistNameDraft = ""
+                            renamePlaylistTarget = null
+                        }
+                    }) {
+                        Text("حفظ")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renamePlaylistTarget = null }) {
+                        Text("إلغاء", color = Color(0xFF94A3B8))
+                    }
+                }
+            )
         }
     }
-
-    fun togglePlayPause() {
-        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-    }
-
-    val currentItem = allMedia.getOrNull(currentIndex)
 
     if (showFullPlayer && currentItem != null) {
         BackHandler { showFullPlayer = false }
@@ -217,20 +368,23 @@ fun MainScreen(
             currentPositionMs = currentPositionMs,
             boostPercent = boostPercent,
             onBoostPercentChange = onBoostPercentChange,
-            onTogglePlayPause = ::togglePlayPause,
-            onPlayPrevious = ::playPrevious,
-            onPlayNext = ::playNext,
-            onClosePlayer = {
-                exoPlayer.pause()
-                showFullPlayer = false
+            onTogglePlayPause = {
+                if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
             },
+            onPlayPrevious = ::playPreviousTrack,
+            onPlayNext = ::playNextTrack,
+            onClosePlayer = ::closePlayerAndNotification,
             onBackToList = { showFullPlayer = false }
         )
         return
     }
 
-    BackHandler(enabled = bottomTab == BottomTab.FOLDERS && selectedFolder != null) {
-        selectedFolder = null
+    BackHandler(
+        enabled = (bottomTab == BottomTab.FOLDERS && selectedFolder != null) ||
+            (bottomTab == BottomTab.PLAYLISTS && selectedPlaylistId != null)
+    ) {
+        if (bottomTab == BottomTab.FOLDERS) selectedFolder = null
+        if (bottomTab == BottomTab.PLAYLISTS) selectedPlaylistId = null
     }
 
     val bgBrush = Brush.verticalGradient(
@@ -260,7 +414,7 @@ fun MainScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
                                     SongArtworkView(
                                         context = context,
@@ -286,32 +440,38 @@ fun MainScreen(
                                             color = Color(0xFF94A3B8)
                                         )
                                     }
-                                    IconButton(onClick = ::playPrevious) {
-                                        Icon(
-                                            imageVector = Icons.Default.SkipPrevious,
-                                            contentDescription = "السابق",
-                                            tint = Color(0xFF7DD3FC)
-                                        )
+                                    IconButton(
+                                        onClick = ::playPreviousTrack,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Default.SkipPrevious, contentDescription = "السابق", tint = Color(0xFF7DD3FC))
                                     }
                                     FilledIconButton(
-                                        onClick = ::togglePlayPause,
+                                        onClick = {
+                                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                        },
                                         colors = IconButtonDefaults.filledIconButtonColors(
                                             containerColor = Color(0xFF38BDF8),
                                             contentColor = Color(0xFF04101E)
                                         ),
-                                        modifier = Modifier.size(40.dp)
+                                        modifier = Modifier.size(38.dp)
                                     ) {
                                         Icon(
                                             imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                             contentDescription = "تشغيل/إيقاف"
                                         )
                                     }
-                                    IconButton(onClick = ::playNext) {
-                                        Icon(
-                                            imageVector = Icons.Default.SkipNext,
-                                            contentDescription = "التالي",
-                                            tint = Color(0xFF7DD3FC)
-                                        )
+                                    IconButton(
+                                        onClick = ::playNextTrack,
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(Icons.Default.SkipNext, contentDescription = "التالي", tint = Color(0xFF7DD3FC))
+                                    }
+                                    IconButton(
+                                        onClick = ::closePlayerAndNotification,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = Color(0xFFF87171))
                                     }
                                 }
                             }
@@ -332,10 +492,11 @@ fun MainScreen(
                             onClick = {
                                 bottomTab = BottomTab.SONGS
                                 selectedFolder = null
+                                selectedPlaylistId = null
                             },
                             icon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
                             label = {
-                                Text("الأغاني", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("الأغاني", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             },
                             colors = navItemColors
                         )
@@ -344,10 +505,11 @@ fun MainScreen(
                             onClick = {
                                 bottomTab = BottomTab.VIDEOS
                                 selectedFolder = null
+                                selectedPlaylistId = null
                             },
                             icon = { Icon(Icons.Default.Movie, contentDescription = null) },
                             label = {
-                                Text("الفيديوهات", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("الفيديوهات", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             },
                             colors = navItemColors
                         )
@@ -355,10 +517,24 @@ fun MainScreen(
                             selected = bottomTab == BottomTab.FOLDERS,
                             onClick = {
                                 bottomTab = BottomTab.FOLDERS
+                                selectedPlaylistId = null
                             },
                             icon = { Icon(Icons.Default.Folder, contentDescription = null) },
                             label = {
-                                Text("الفولدرات", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("الفولدرات", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
+                            },
+                            colors = navItemColors
+                        )
+                        NavigationBarItem(
+                            selected = bottomTab == BottomTab.PLAYLISTS,
+                            onClick = {
+                                bottomTab = BottomTab.PLAYLISTS
+                                selectedFolder = null
+                                playlists = PlaylistRepository.loadPlaylists(context)
+                            },
+                            icon = { Icon(Icons.AutoMirrored.Filled.QueueMusic, contentDescription = null) },
+                            label = {
+                                Text("القوائم", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             },
                             colors = navItemColors
                         )
@@ -367,10 +543,11 @@ fun MainScreen(
                             onClick = {
                                 bottomTab = BottomTab.FAVORITES
                                 selectedFolder = null
+                                selectedPlaylistId = null
                             },
                             icon = { Icon(Icons.Default.Favorite, contentDescription = null) },
                             label = {
-                                Text("المفضلة", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("المفضلة", fontSize = 10.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             },
                             colors = navItemColors
                         )
@@ -387,13 +564,14 @@ fun MainScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     val headerTitle = when (bottomTab) {
                         BottomTab.SONGS -> "الأغاني"
                         BottomTab.VIDEOS -> "الفيديوهات"
                         BottomTab.FOLDERS -> selectedFolder ?: "الفولدرات"
+                        BottomTab.PLAYLISTS -> selectedPlaylist?.name ?: "قوائم التشغيل"
                         BottomTab.FAVORITES -> "المفضلة"
                     }
                     Text(
@@ -405,12 +583,18 @@ fun MainScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    if (bottomTab == BottomTab.FOLDERS && selectedFolder != null) {
+
+                    if ((bottomTab == BottomTab.FOLDERS && selectedFolder != null) ||
+                        (bottomTab == BottomTab.PLAYLISTS && selectedPlaylist != null)
+                    ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .clickable { selectedFolder = null }
+                                .clickable {
+                                    if (bottomTab == BottomTab.FOLDERS) selectedFolder = null
+                                    if (bottomTab == BottomTab.PLAYLISTS) selectedPlaylistId = null
+                                }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Icon(
@@ -420,9 +604,47 @@ fun MainScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "كل الفولدرات",
+                                text = "رجوع",
                                 color = Color(0xFF7DD3FC),
                                 style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+
+                    if (bottomTab == BottomTab.PLAYLISTS && selectedPlaylist == null) {
+                        FilledTonalButton(
+                            onClick = {
+                                playlistNameDraft = ""
+                                showCreatePlaylistDialog = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("جديدة", maxLines = 1, softWrap = false)
+                        }
+                    }
+
+                    Surface(
+                        color = if (timerRemainingSec != null) Color(0x3338BDF8) else Color(0x40102A4C),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.clickable { showTimerDialog = true }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Timer,
+                                contentDescription = "المؤقت",
+                                tint = if (timerRemainingSec != null) Color(0xFF38BDF8) else Color(0xFFCBD5E1),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = timerRemainingSec?.let { formatCountdownSeconds(it) } ?: "المؤقت",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (timerRemainingSec != null) Color(0xFF38BDF8) else Color(0xFFCBD5E1)
                             )
                         }
                     }
@@ -443,20 +665,11 @@ fun MainScreen(
 
                 if (bottomTab == BottomTab.FOLDERS && selectedFolder == null) {
                     if (folderGroups.isEmpty()) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "لا توجد مجلدات",
-                                    color = Color(0xFFCBD5E1),
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
+                                Text("لا توجد مجلدات", color = Color(0xFFCBD5E1), style = MaterialTheme.typography.bodyLarge)
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Button(onClick = onRequestPermission) {
-                                    Text("تحديث الصلاحيات")
-                                }
+                                Button(onClick = onRequestPermission) { Text("تحديث الصلاحيات") }
                             }
                         }
                     } else {
@@ -509,22 +722,108 @@ fun MainScreen(
                             }
                         }
                     }
+                } else if (bottomTab == BottomTab.PLAYLISTS && selectedPlaylist == null) {
+                    val visiblePlaylists = playlists.filter {
+                        searchQuery.isBlank() || it.name.contains(searchQuery, ignoreCase = true)
+                    }
+                    if (visiblePlaylists.isEmpty()) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "لا توجد قوائم تشغيل بعد",
+                                    color = Color(0xFFCBD5E1),
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Button(onClick = {
+                                    playlistNameDraft = ""
+                                    showCreatePlaylistDialog = true
+                                }) {
+                                    Icon(Icons.Default.Add, contentDescription = null)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("إنشاء قائمة تشغيل")
+                                }
+                            }
+                        }
+                    } else {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            LazyColumn(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                contentPadding = PaddingValues(bottom = 12.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(visiblePlaylists, key = { it.id }) { pl ->
+                                    val validCount = pl.itemKeys.count { it in mediaByKey }
+                                    Surface(
+                                        color = Color(0x660B2242),
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { selectedPlaylistId = pl.id }
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(12.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                                contentDescription = null,
+                                                tint = Color(0xFF38BDF8),
+                                                modifier = Modifier.size(34.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = pl.name,
+                                                    style = MaterialTheme.typography.bodyLarge,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color(0xFFF8FAFC),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Start
+                                                )
+                                                Text(
+                                                    text = "$validCount ملف",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = Color(0xFF94A3B8)
+                                                )
+                                            }
+                                            IconButton(onClick = {
+                                                playlistNameDraft = pl.name
+                                                renamePlaylistTarget = pl
+                                            }) {
+                                                Icon(Icons.Default.Edit, contentDescription = "تعديل", tint = Color(0xFF7DD3FC))
+                                            }
+                                            IconButton(onClick = {
+                                                playlists = PlaylistRepository.deletePlaylist(context, pl.id)
+                                            }) {
+                                                Icon(Icons.Default.DeleteOutline, contentDescription = "حذف", tint = Color(0xFFF87171))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 } else if (filteredMedia.isEmpty()) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            val emptyMsg = when {
+                                bottomTab == BottomTab.FAVORITES -> "لا توجد ملفات في المفضلة"
+                                bottomTab == BottomTab.PLAYLISTS -> "هذه القائمة فارغة.\nاضغط على أيقونة + بجانب أي أغنية لإضافتها هنا."
+                                else -> "لا توجد ملفات مطابقة"
+                            }
                             Text(
-                                text = if (bottomTab == BottomTab.FAVORITES) "لا توجد ملفات في المفضلة" else "لا توجد ملفات مطابقة",
+                                text = emptyMsg,
                                 color = Color(0xFFCBD5E1),
-                                style = MaterialTheme.typography.bodyLarge
+                                style = MaterialTheme.typography.bodyLarge,
+                                textAlign = TextAlign.Center
                             )
                             if (allMedia.isEmpty()) {
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Button(onClick = onRequestPermission) {
-                                    Text("تحديث الصلاحيات")
-                                }
+                                Button(onClick = onRequestPermission) { Text("تحديث الصلاحيات") }
                             }
                         }
                     }
@@ -535,12 +834,10 @@ fun MainScreen(
                             contentPadding = PaddingValues(bottom = 12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            itemsIndexed(filteredMedia, key = { _, item -> mediaKey(item) }) { _, item ->
-                                val globalIndex = allMedia.indexOfFirst {
-                                    it.id == item.id && it.isVideo == item.isVideo
-                                }
-                                val isSelected = globalIndex == currentIndex
-                                val isFavorite = mediaKey(item) in favoriteKeys
+                            itemsIndexed(filteredMedia, key = { _, item -> mediaItemKey(item) }) { _, item ->
+                                val key = mediaItemKey(item)
+                                val isSelected = key == currentMediaKey
+                                val isFavorite = key in favoriteKeys
 
                                 Surface(
                                     color = if (isSelected) Color(0xB3133B6E) else Color(0x660B2242),
@@ -548,9 +845,7 @@ fun MainScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clickable {
-                                            if (globalIndex >= 0) {
-                                                playAtIndex(globalIndex, openFull = true)
-                                            }
+                                            playQueue(filteredMedia, item, openFull = true)
                                         }
                                 ) {
                                     Row(
@@ -594,7 +889,44 @@ fun MainScreen(
                                                 )
                                             }
                                         }
-                                        IconButton(onClick = { toggleFavorite(item) }) {
+
+                                        if (bottomTab == BottomTab.PLAYLISTS && selectedPlaylist != null) {
+                                            IconButton(
+                                                onClick = {
+                                                    playlists = PlaylistRepository.removeItemFromPlaylist(
+                                                        context,
+                                                        selectedPlaylist.id,
+                                                        key
+                                                    )
+                                                },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DeleteOutline,
+                                                    contentDescription = "إزالة من القائمة",
+                                                    tint = Color(0xFFF87171)
+                                                )
+                                            }
+                                        } else {
+                                            IconButton(
+                                                onClick = {
+                                                    playlists = PlaylistRepository.loadPlaylists(context)
+                                                    playlistTargetItem = item
+                                                },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                                    contentDescription = "إضافة لقائمة",
+                                                    tint = Color(0xFF7DD3FC)
+                                                )
+                                            }
+                                        }
+
+                                        IconButton(
+                                            onClick = { toggleFavorite(item) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
                                             Icon(
                                                 imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                                 contentDescription = "مفضلة",
