@@ -5,6 +5,11 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
 
 data class MediaItemModel(
     val id: Long,
@@ -14,6 +19,124 @@ data class MediaItemModel(
     val durationMs: Long,
     val isVideo: Boolean
 )
+
+data class PlaylistModel(
+    val id: String,
+    val name: String,
+    val itemKeys: List<String>
+)
+
+fun mediaItemKey(item: MediaItemModel): String = "${item.isVideo}_${item.id}"
+
+fun toExoMediaItem(item: MediaItemModel): MediaItem {
+    val metadata = MediaMetadata.Builder()
+        .setTitle(item.title)
+        .setArtist(item.folderName)
+        .build()
+    return MediaItem.Builder()
+        .setMediaId(mediaItemKey(item))
+        .setUri(item.uri)
+        .setMediaMetadata(metadata)
+        .build()
+}
+
+object PlaylistRepository {
+    private const val PREFS_NAME = "playlists_prefs"
+    private const val KEY_PLAYLISTS_JSON = "playlists_json"
+
+    fun loadPlaylists(context: Context): List<PlaylistModel> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PLAYLISTS_JSON, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.getJSONObject(i)
+                    val id = obj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                    val name = obj.optString("name").takeIf { it.isNotBlank() } ?: "قائمة"
+                    val keysArr = obj.optJSONArray("items") ?: JSONArray()
+                    val keys = buildList {
+                        for (j in 0 until keysArr.length()) {
+                            keysArr.optString(j).takeIf { it.isNotBlank() }?.let { add(it) }
+                        }
+                    }
+                    add(PlaylistModel(id = id, name = name, itemKeys = keys))
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun savePlaylists(context: Context, playlists: List<PlaylistModel>) {
+        val arr = JSONArray()
+        playlists.forEach { pl ->
+            val keysArr = JSONArray()
+            pl.itemKeys.forEach { keysArr.put(it) }
+            val obj = JSONObject().apply {
+                put("id", pl.id)
+                put("name", pl.name)
+                put("items", keysArr)
+            }
+            arr.put(obj)
+        }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_PLAYLISTS_JSON, arr.toString())
+            .apply()
+    }
+
+    fun createPlaylist(context: Context, name: String): List<PlaylistModel> {
+        val trimmed = name.trim()
+        val current = loadPlaylists(context)
+        if (trimmed.isEmpty()) return current
+        val updated = current + PlaylistModel(
+            id = UUID.randomUUID().toString(),
+            name = trimmed,
+            itemKeys = emptyList()
+        )
+        savePlaylists(context, updated)
+        return updated
+    }
+
+    fun renamePlaylist(context: Context, playlistId: String, newName: String): List<PlaylistModel> {
+        val trimmed = newName.trim()
+        val current = loadPlaylists(context)
+        if (trimmed.isEmpty()) return current
+        val updated = current.map { if (it.id == playlistId) it.copy(name = trimmed) else it }
+        savePlaylists(context, updated)
+        return updated
+    }
+
+    fun deletePlaylist(context: Context, playlistId: String): List<PlaylistModel> {
+        val updated = loadPlaylists(context).filterNot { it.id == playlistId }
+        savePlaylists(context, updated)
+        return updated
+    }
+
+    fun toggleItemInPlaylist(context: Context, playlistId: String, itemKey: String): List<PlaylistModel> {
+        val updated = loadPlaylists(context).map { pl ->
+            if (pl.id != playlistId) {
+                pl
+            } else {
+                val nextKeys = if (itemKey in pl.itemKeys) {
+                    pl.itemKeys - itemKey
+                } else {
+                    pl.itemKeys + itemKey
+                }
+                pl.copy(itemKeys = nextKeys)
+            }
+        }
+        savePlaylists(context, updated)
+        return updated
+    }
+
+    fun removeItemFromPlaylist(context: Context, playlistId: String, itemKey: String): List<PlaylistModel> {
+        val updated = loadPlaylists(context).map { pl ->
+            if (pl.id == playlistId) pl.copy(itemKeys = pl.itemKeys - itemKey) else pl
+        }
+        savePlaylists(context, updated)
+        return updated
+    }
+}
 
 object MediaRepository {
 
