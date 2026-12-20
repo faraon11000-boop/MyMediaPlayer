@@ -170,10 +170,8 @@ private fun decodeId3Text(bytes: ByteArray, offset: Int, length: Int, encoding: 
         2 -> Charsets.UTF_16BE
         else -> Charsets.UTF_8
     }
-    return String(bytes, offset, length, charset).trim(' ', ' ', '
-', '
-')
-}
+        return String(bytes, offset, length, charset).trim('\u0000', ' ', '\r', '\n')
+
 
 private fun findDescriptionTerminator(bytes: ByteArray, start: Int, endExclusive: Int, encoding: Int): Int {
     val isTwoByte = encoding == 1 || encoding == 2
