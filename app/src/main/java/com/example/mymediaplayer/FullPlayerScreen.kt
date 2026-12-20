@@ -134,7 +134,7 @@ private fun loadSavedLyrics(context: Context, item: MediaItemModel): String? =
 private fun saveLyricsForSong(context: Context, item: MediaItemModel, rawLyrics: String) {
     context.getSharedPreferences(LYRICS_PREFS_NAME, Context.MODE_PRIVATE)
         .edit()
-        .putString(lyricsKeyFor(item), rawLyrics.trim())
+        .putString(lyricsKeyFor(item), rawLyrics.trim('\u0000', ' ', '\r', '\n'))
         .apply()
 }
 
@@ -225,7 +225,7 @@ private fun extractUslltFromMp3Stream(input: InputStream): String? {
 
     while (pos + 10 <= totalRead) {
         val frameId = String(tagBytes, pos, 4, Charsets.ISO_8859_1)
-        if (frameId.all { it == ' ' }) break
+        if (frameId.all { it == '\u0000' }) break
         val frameSize = if (majorVersion == 4) {
             ((tagBytes[pos + 4].toInt() and 0x7F) shl 21) or ((tagBytes[pos + 5].toInt() and 0x7F) shl 14) or
                 ((tagBytes[pos + 6].toInt() and 0x7F) shl 7) or (tagBytes[pos + 7].toInt() and 0x7F)
@@ -277,8 +277,7 @@ private suspend fun extractEmbeddedLyrics(context: Context, uri: Uri): String? =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) add(MediaMetadataRetriever.METADATA_KEY_GENRE)
         }
         keys.firstNotNullOfOrNull { key ->
-            retriever.extractMetadata(key)?.trim()?.takeIf { it.isNotBlank() && ('
-' in it || '[' in it) }
+            retriever.extractMetadata(key)?.trim()?.takeIf { it.isNotBlank() && ('\n' in it || '[' in it) }
         }
     } catch (_: Exception) {
         null
