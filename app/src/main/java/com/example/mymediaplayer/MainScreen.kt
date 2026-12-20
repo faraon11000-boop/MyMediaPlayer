@@ -3,6 +3,7 @@ package com.example.mymediaplayer
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +38,9 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Timer
@@ -113,9 +116,11 @@ fun MainScreen(
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var isSearchOpen by remember { mutableStateOf(false) }
 
     var currentMediaKey by remember { mutableStateOf(exoPlayer.currentMediaItem?.mediaId) }
     var isPlaying by remember { mutableStateOf(exoPlayer.isPlaying) }
+    var isShuffleEnabled by remember { mutableStateOf(exoPlayer.shuffleModeEnabled) }
     var currentPositionMs by remember { mutableLongStateOf(exoPlayer.currentPosition.coerceAtLeast(0L)) }
     var showFullPlayer by remember { mutableStateOf(false) }
 
@@ -144,6 +149,7 @@ fun MainScreen(
         val startIndex = queue.indexOfFirst { mediaItemKey(it) == mediaItemKey(startItem) }
         if (startIndex < 0) return
         val mediaItems = queue.map { toExoMediaItem(it) }
+        exoPlayer.shuffleModeEnabled = isShuffleEnabled
         exoPlayer.setMediaItems(mediaItems, startIndex, 0L)
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
@@ -203,6 +209,10 @@ fun MainScreen(
                 isPlaying = playing
             }
 
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                isShuffleEnabled = shuffleModeEnabled
+            }
+
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 currentMediaKey = mediaItem?.mediaId
                 currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
@@ -212,6 +222,7 @@ fun MainScreen(
         try {
             while (true) {
                 isPlaying = exoPlayer.isPlaying
+                isShuffleEnabled = exoPlayer.shuffleModeEnabled
                 currentMediaKey = exoPlayer.currentMediaItem?.mediaId
                 currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 delay(300L)
@@ -300,6 +311,7 @@ fun MainScreen(
                         onValueChange = { playlistNameDraft = it },
                         singleLine = true,
                         placeholder = { Text("اكتب اسم القائمة...") },
+                        colors = whiteTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 },
@@ -336,6 +348,7 @@ fun MainScreen(
                         value = playlistNameDraft,
                         onValueChange = { playlistNameDraft = it },
                         singleLine = true,
+                        colors = whiteTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 },
@@ -380,11 +393,18 @@ fun MainScreen(
     }
 
     BackHandler(
-        enabled = (bottomTab == BottomTab.FOLDERS && selectedFolder != null) ||
+        enabled = isSearchOpen ||
+            (bottomTab == BottomTab.FOLDERS && selectedFolder != null) ||
             (bottomTab == BottomTab.PLAYLISTS && selectedPlaylistId != null)
     ) {
-        if (bottomTab == BottomTab.FOLDERS) selectedFolder = null
-        if (bottomTab == BottomTab.PLAYLISTS) selectedPlaylistId = null
+        if (isSearchOpen) {
+            isSearchOpen = false
+            searchQuery = ""
+        } else if (bottomTab == BottomTab.FOLDERS) {
+            selectedFolder = null
+        } else if (bottomTab == BottomTab.PLAYLISTS) {
+            selectedPlaylistId = null
+        }
     }
 
     val bgBrush = Brush.verticalGradient(
@@ -652,14 +672,113 @@ fun MainScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
 
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    singleLine = true,
-                    placeholder = { Text("ابحث عن صوت أو فيديو...") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
-                )
+                ) {
+                    Surface(
+                        color = if (isSearchOpen || searchQuery.isNotBlank()) Color(0x3338BDF8) else Color(0x40102A4C),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.clickable {
+                            isSearchOpen = !isSearchOpen
+                            if (!isSearchOpen) {
+                                searchQuery = ""
+                            }
+                        }
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "بحث",
+                                tint = if (isSearchOpen || searchQuery.isNotBlank()) Color(0xFF38BDF8) else Color(0xFFE2E8F0),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = if (!isShuffleEnabled) Color(0x3338BDF8) else Color(0x40102A4C),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.clickable {
+                            exoPlayer.shuffleModeEnabled = false
+                            isShuffleEnabled = false
+                        }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Repeat,
+                                contentDescription = "تشغيل بالترتيب",
+                                tint = if (!isShuffleEnabled) Color(0xFF38BDF8) else Color(0xFF94A3B8),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "بالترتيب",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (!isShuffleEnabled) Color(0xFF38BDF8) else Color(0xFFCBD5E1)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = if (isShuffleEnabled) Color(0x3338BDF8) else Color(0x40102A4C),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.clickable {
+                            exoPlayer.shuffleModeEnabled = true
+                            isShuffleEnabled = true
+                        }
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "تشغيل عشوائي",
+                                tint = if (isShuffleEnabled) Color(0xFF38BDF8) else Color(0xFF94A3B8),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "عشوائي",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (isShuffleEnabled) Color(0xFF38BDF8) else Color(0xFFCBD5E1)
+                            )
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = isSearchOpen) {
+                    Column {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            placeholder = { Text("ابحث عن صوت أو فيديو...") },
+                            leadingIcon = {
+                                Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF7DD3FC))
+                            },
+                            trailingIcon = {
+                                IconButton(onClick = {
+                                    searchQuery = ""
+                                    isSearchOpen = false
+                                }) {
+                                    Icon(Icons.Default.Close, contentDescription = "إغلاق البحث", tint = Color(0xFFCBD5E1))
+                                }
+                            },
+                            colors = whiteTextFieldColors(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
