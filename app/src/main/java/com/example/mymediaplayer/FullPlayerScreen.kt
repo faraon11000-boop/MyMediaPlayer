@@ -46,10 +46,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
@@ -60,10 +63,12 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -80,6 +85,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -101,6 +107,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -108,7 +115,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -143,6 +150,13 @@ private fun formatTimeMs(ms: Long): String {
     return String.format(Locale.US, "%02d:%02d", totalSeconds / 60L, totalSeconds % 60L)
 }
 
+fun formatCountdownSeconds(sec: Int): String {
+    val safe = sec.coerceAtLeast(0)
+    val mins = safe / 60
+    val rem = safe % 60
+    return String.format(Locale.US, "%02d:%02d", mins, rem)
+}
+
 private fun parseLyricsFallback(raw: String): List<LyricLine> {
     val parsed = runCatching { LyricsParser.parse(raw) }.getOrDefault(emptyList())
     if (parsed.isNotEmpty()) return parsed
@@ -170,7 +184,7 @@ private fun decodeId3Text(bytes: ByteArray, offset: Int, length: Int, encoding: 
         2 -> Charsets.UTF_16BE
         else -> Charsets.UTF_8
     }
-        return String(bytes, offset, length, charset).trim('\u0000', ' ', '\r', '\n')
+    return String(bytes, offset, length, charset).trim('\u0000', ' ', '\r', '\n')
 }
 
 private fun findDescriptionTerminator(bytes: ByteArray, start: Int, endExclusive: Int, encoding: Int): Int {
@@ -339,11 +353,240 @@ fun SongArtworkView(
     }
 }
 
+@Composable
+fun SleepTimerDialog(
+    remainingSec: Int?,
+    onDismiss: () -> Unit
+) {
+    var customMinutesText by remember { mutableStateOf("") }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = Color(0xFF0C2342),
+            titleContentColor = Color(0xFFF8FAFC),
+            textContentColor = Color(0xFFE2E8F0),
+            title = {
+                Text("مؤقت إيقاف المشغل", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (remainingSec != null) {
+                        Text(
+                            text = "الوقت المتبقي: ${formatCountdownSeconds(remainingSec)}",
+                            color = Color(0xFF38BDF8),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(5, 10, 15).forEach { min ->
+                            OutlinedButton(
+                                onClick = {
+                                    PlaybackStateBridge.startSleepTimer(min)
+                                    onDismiss()
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                            ) {
+                                Text("$min د", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf(30, 45, 60).forEach { min ->
+                            OutlinedButton(
+                                onClick = {
+                                    PlaybackStateBridge.startSleepTimer(min)
+                                    onDismiss()
+                                },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
+                            ) {
+                                Text("$min د", maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = customMinutesText,
+                        onValueChange = { input ->
+                            customMinutesText = input.filter { it.isDigit() }.take(3)
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        label = { Text("أو اكتب عدد الدقائق") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val customMin = customMinutesText.toIntOrNull()
+                        if (customMin != null && customMin > 0) {
+                            PlaybackStateBridge.startSleepTimer(customMin)
+                        }
+                        onDismiss()
+                    },
+                    enabled = (customMinutesText.toIntOrNull() ?: 0) > 0
+                ) {
+                    Text("تشغيل المؤقت")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (remainingSec != null) {
+                        TextButton(onClick = {
+                            PlaybackStateBridge.cancelSleepTimer()
+                            onDismiss()
+                        }) {
+                            Text("إلغاء المؤقت", color = Color(0xFFF87171))
+                        }
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text("إغلاق", color = Color(0xFF94A3B8))
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+fun AddToPlaylistDialog(
+    context: Context,
+    item: MediaItemModel,
+    playlists: List<PlaylistModel>,
+    onPlaylistsChanged: (List<PlaylistModel>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var newPlaylistName by remember { mutableStateOf("") }
+    val itemKey = mediaItemKey(item)
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = Color(0xFF0C2342),
+            titleContentColor = Color(0xFFF8FAFC),
+            textContentColor = Color(0xFFE2E8F0),
+            title = {
+                Text(
+                    text = "إضافة إلى قائمة تشغيل",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = newPlaylistName,
+                            onValueChange = { newPlaylistName = it },
+                            singleLine = true,
+                            placeholder = { Text("اسم قائمة جديدة...") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledIconButton(
+                            onClick = {
+                                if (newPlaylistName.isNotBlank()) {
+                                    val createdList = PlaylistRepository.createPlaylist(context, newPlaylistName)
+                                    val newest = createdList.lastOrNull()
+                                    val finalList = if (newest != null) {
+                                        PlaylistRepository.toggleItemInPlaylist(context, newest.id, itemKey)
+                                    } else {
+                                        createdList
+                                    }
+                                    onPlaylistsChanged(finalList)
+                                    newPlaylistName = ""
+                                }
+                            },
+                            colors = IconButtonDefaults.filledIconButtonColors(
+                                containerColor = Color(0xFF38BDF8),
+                                contentColor = Color(0xFF04101E)
+                            )
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "إنشاء")
+                        }
+                    }
+
+                    if (playlists.isEmpty()) {
+                        Text(
+                            text = "لا توجد قوائم بعد. أنشئ قائمة جديدة بالأعلى.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFF94A3B8)
+                        )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(200.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            itemsIndexed(playlists, key = { _, pl -> pl.id }) { _, pl ->
+                                val isAdded = itemKey in pl.itemKeys
+                                Surface(
+                                    color = Color(0x660B2242),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            onPlaylistsChanged(
+                                                PlaylistRepository.toggleItemInPlaylist(context, pl.id, itemKey)
+                                            )
+                                        }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Checkbox(
+                                            checked = isAdded,
+                                            onCheckedChange = {
+                                                onPlaylistsChanged(
+                                                    PlaylistRepository.toggleItemInPlaylist(context, pl.id, itemKey)
+                                                )
+                                            }
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = pl.name,
+                                                color = Color(0xFFF8FAFC),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${pl.itemKeys.size} ملف",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF94A3B8)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = onDismiss) {
+                    Text("تم")
+                }
+            }
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FullPlayerScreen(
     item: MediaItemModel,
-    exoPlayer: ExoPlayer,
+    exoPlayer: Player,
     isPlaying: Boolean,
     currentPositionMs: Long,
     boostPercent: Int,
@@ -358,6 +601,11 @@ fun FullPlayerScreen(
     val configuration = LocalConfiguration.current
     val clipboardManager = LocalClipboardManager.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+    val timerRemainingSec by PlaybackStateBridge.sleepTimerRemainingSec.collectAsState()
+    var showTimerDialog by remember { mutableStateOf(false) }
+    var showPlaylistDialog by remember { mutableStateOf(false) }
+    var playlists by remember { mutableStateOf(PlaylistRepository.loadPlaylists(context)) }
 
     var showRightBoostIndicator by remember { mutableStateOf(false) }
     var boostHideCounter by remember { mutableIntStateOf(0) }
@@ -382,6 +630,23 @@ fun FullPlayerScreen(
         }
     }
 
+    if (showTimerDialog) {
+        SleepTimerDialog(
+            remainingSec = timerRemainingSec,
+            onDismiss = { showTimerDialog = false }
+        )
+    }
+
+    if (showPlaylistDialog) {
+        AddToPlaylistDialog(
+            context = context,
+            item = item,
+            playlists = playlists,
+            onPlaylistsChanged = { playlists = it },
+            onDismiss = { showPlaylistDialog = false }
+        )
+    }
+
     if (item.isVideo && isLandscape) {
         Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(
@@ -390,7 +655,7 @@ fun FullPlayerScreen(
                 modifier = Modifier.fillMaxSize()
             )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -414,6 +679,13 @@ fun FullPlayerScreen(
                 }
                 IconButton(onClick = onPlayNext) {
                     Icon(Icons.Default.SkipNext, contentDescription = "التالي", tint = Color(0xFF7DD3FC))
+                }
+                IconButton(onClick = { showTimerDialog = true }) {
+                    Icon(
+                        Icons.Default.Timer,
+                        contentDescription = "المؤقت",
+                        tint = if (timerRemainingSec != null) Color(0xFF38BDF8) else Color.White
+                    )
                 }
             }
         }
@@ -505,10 +777,58 @@ fun FullPlayerScreen(
                 Surface(
                     color = Color(0xE60B2242),
                     contentColor = Color(0xFFF8FAFC),
-                    modifier = Modifier.fillMaxWidth().navigationBarsPadding().clickable { onBackToList() }
+                    modifier = Modifier.fillMaxWidth().navigationBarsPadding()
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Color(0xFF7DD3FC))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        IconButton(onClick = onBackToList) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Color(0xFF7DD3FC))
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TextButton(
+                                onClick = { showTimerDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Timer,
+                                    contentDescription = "مؤقت",
+                                    tint = if (timerRemainingSec != null) Color(0xFF38BDF8) else Color(0xFFCBD5E1),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = timerRemainingSec?.let { formatCountdownSeconds(it) } ?: "المؤقت",
+                                    color = if (timerRemainingSec != null) Color(0xFF38BDF8) else Color(0xFFCBD5E1),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+
+                            IconButton(onClick = {
+                                playlists = PlaylistRepository.loadPlaylists(context)
+                                showPlaylistDialog = true
+                            }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                    contentDescription = "إضافة لقائمة",
+                                    tint = Color(0xFF7DD3FC)
+                                )
+                            }
+
+                            IconButton(onClick = onClosePlayer) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "إغلاق المشغل",
+                                    tint = Color(0xFFF87171)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -694,7 +1014,7 @@ private fun RotatingVinylDisc(context: Context, uri: Uri, rotationDegrees: Float
 
 @Composable
 private fun SimplePlaybackBlock(
-    exoPlayer: ExoPlayer,
+    exoPlayer: Player,
     isPlaying: Boolean,
     currentPositionMs: Long,
     durationMs: Long,
