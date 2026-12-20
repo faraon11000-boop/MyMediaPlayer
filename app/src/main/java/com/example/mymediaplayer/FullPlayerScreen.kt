@@ -78,10 +78,12 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldColors
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -156,6 +158,19 @@ fun formatCountdownSeconds(sec: Int): String {
     val rem = safe % 60
     return String.format(Locale.US, "%02d:%02d", mins, rem)
 }
+
+@Composable
+fun whiteTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Color.White,
+    unfocusedTextColor = Color.White,
+    cursorColor = Color(0xFF38BDF8),
+    focusedBorderColor = Color(0xFF38BDF8),
+    unfocusedBorderColor = Color(0xFF64748B),
+    focusedLabelColor = Color(0xFF38BDF8),
+    unfocusedLabelColor = Color(0xFFCBD5E1),
+    focusedPlaceholderColor = Color(0xFF94A3B8),
+    unfocusedPlaceholderColor = Color(0xFF94A3B8)
+)
 
 private fun parseLyricsFallback(raw: String): List<LyricLine> {
     val parsed = runCatching { LyricsParser.parse(raw) }.getOrDefault(emptyList())
@@ -385,10 +400,11 @@ fun SleepTimerDialog(
                                     PlaybackStateBridge.startSleepTimer(min)
                                     onDismiss()
                                 },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                             ) {
-                                Text("$min د", maxLines = 1, softWrap = false)
+                                Text("$min د", maxLines = 1, softWrap = false, color = Color.White)
                             }
                         }
                     }
@@ -399,10 +415,11 @@ fun SleepTimerDialog(
                                     PlaybackStateBridge.startSleepTimer(min)
                                     onDismiss()
                                 },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                                 modifier = Modifier.weight(1f),
                                 contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp)
                             ) {
-                                Text("$min د", maxLines = 1, softWrap = false)
+                                Text("$min د", maxLines = 1, softWrap = false, color = Color.White)
                             }
                         }
                     }
@@ -414,6 +431,7 @@ fun SleepTimerDialog(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         label = { Text("أو اكتب عدد الدقائق") },
+                        colors = whiteTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -487,6 +505,7 @@ fun AddToPlaylistDialog(
                             onValueChange = { newPlaylistName = it },
                             singleLine = true,
                             placeholder = { Text("اسم قائمة جديدة...") },
+                            colors = whiteTextFieldColors(),
                             modifier = Modifier.weight(1f)
                         )
                         FilledIconButton(
@@ -733,11 +752,14 @@ fun FullPlayerScreen(
                 title = { Text("إضافة وحفظ Lyrics", textAlign = TextAlign.Right) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = {
-                            val clip = clipboardManager.getText()?.text
-                            if (!clip.isNullOrBlank()) { draftLyrics = clip; statusMessage = "تم لصق Lyrics من الحافظة" }
-                            else statusMessage = "الحافظة فارغة حالياً"
-                        }) {
+                        OutlinedButton(
+                            onClick = {
+                                val clip = clipboardManager.getText()?.text
+                                if (!clip.isNullOrBlank()) { draftLyrics = clip; statusMessage = "تم لصق Lyrics من الحافظة" }
+                                else statusMessage = "الحافظة فارغة حالياً"
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                        ) {
                             Icon(Icons.Default.ContentPaste, contentDescription = null)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("لصق من الحافظة", maxLines = 1, softWrap = false)
@@ -746,6 +768,7 @@ fun FullPlayerScreen(
                             value = draftLyrics,
                             onValueChange = { draftLyrics = it },
                             placeholder = { Text("الصق أو اكتب Lyrics هنا...") },
+                            colors = whiteTextFieldColors(),
                             modifier = Modifier.fillMaxWidth().height(190.dp)
                         )
                     }
