@@ -40,6 +40,44 @@ fun toExoMediaItem(item: MediaItemModel): MediaItem {
         .build()
 }
 
+object FolderOrderRepository {
+    private const val PREFS_NAME = "folder_orders_prefs"
+    private const val KEY_PREFIX = "folder_order_"
+
+    fun loadOrder(context: Context, folderName: String): List<String> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("$KEY_PREFIX$folderName", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveOrder(context: Context, folderName: String, orderedKeys: List<String>) {
+        val arr = JSONArray()
+        orderedKeys.forEach { arr.put(it) }
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString("$KEY_PREFIX$folderName", arr.toString())
+            .apply()
+    }
+
+    fun sortItemsForFolder(
+        context: Context,
+        folderName: String,
+        items: List<MediaItemModel>
+    ): List<MediaItemModel> {
+        val savedOrder = loadOrder(context, folderName)
+        if (savedOrder.isEmpty()) return items
+        val rank = savedOrder.withIndex().associate { (idx, key) -> key to idx }
+        return items.sortedWith(compareBy { rank[mediaItemKey(it)] ?: Int.MAX_VALUE })
+    }
+}
+
 object PlaylistRepository {
     private const val PREFS_NAME = "playlists_prefs"
     private const val KEY_PLAYLISTS_JSON = "playlists_json"
@@ -132,6 +170,18 @@ object PlaylistRepository {
     fun removeItemFromPlaylist(context: Context, playlistId: String, itemKey: String): List<PlaylistModel> {
         val updated = loadPlaylists(context).map { pl ->
             if (pl.id == playlistId) pl.copy(itemKeys = pl.itemKeys - itemKey) else pl
+        }
+        savePlaylists(context, updated)
+        return updated
+    }
+
+    fun reorderPlaylistItems(
+        context: Context,
+        playlistId: String,
+        orderedKeys: List<String>
+    ): List<PlaylistModel> {
+        val updated = loadPlaylists(context).map { pl ->
+            if (pl.id == playlistId) pl.copy(itemKeys = orderedKeys) else pl
         }
         savePlaylists(context, updated)
         return updated
