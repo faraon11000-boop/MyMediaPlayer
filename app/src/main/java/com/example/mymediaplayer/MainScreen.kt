@@ -400,7 +400,9 @@ fun MainScreen(
             onPlayNext = ::playNextTrack,
             onClosePlayer = ::closePlayerAndNotification,
             onBackToList = { showFullPlayer = false },
-            allMedia = allMedia
+            allMedia = allMedia,
+            isFavorite = mediaItemKey(currentItem) in favoriteKeys,
+            onToggleFavorite = { toggleFavorite(currentItem) }
         )
         return
     }
@@ -977,14 +979,12 @@ fun MainScreen(
                         context = context,
                         items = filteredMedia,
                         currentMediaKey = currentMediaKey,
-                        favoriteKeys = favoriteKeys,
                         dragEnabled = canReorder,
                         showActionButtons = true,
                         isPlaylistMode = isInsidePlaylist,
                         onItemClick = { item ->
                             playQueue(filteredMedia, item, openFull = true)
                         },
-                        onToggleFavorite = ::toggleFavorite,
                         onAddToPlaylist = { item ->
                             playlists = PlaylistRepository.loadPlaylists(context)
                             playlistTargetItem = item
