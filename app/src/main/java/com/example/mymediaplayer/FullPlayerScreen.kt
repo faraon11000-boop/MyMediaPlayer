@@ -24,8 +24,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,7 +57,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -94,6 +99,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +108,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -116,6 +123,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.ui.PlayerView
@@ -147,7 +155,7 @@ private fun saveLyricsForSong(context: Context, item: MediaItemModel, rawLyrics:
         .apply()
 }
 
-private fun formatTimeMs(ms: Long): String {
+fun formatTimeMs(ms: Long): String {
     val totalSeconds = ms.coerceAtLeast(0L) / 1000L
     return String.format(Locale.US, "%02d:%02d", totalSeconds / 60L, totalSeconds % 60L)
 }
@@ -157,6 +165,23 @@ fun formatCountdownSeconds(sec: Int): String {
     val mins = safe / 60
     val rem = safe % 60
     return String.format(Locale.US, "%02d:%02d", mins, rem)
+}
+
+fun syncQueueMoveInPlayer(
+    exoPlayer: Player?,
+    oldKeys: List<String>,
+    fromIndex: Int,
+    toIndex: Int
+) {
+    if (exoPlayer == null || fromIndex == toIndex) return
+    val isLoaded = exoPlayer.mediaItemCount == oldKeys.size &&
+        oldKeys.indices.all { idx -> exoPlayer.getMediaItemAt(idx).mediaId == oldKeys[idx] }
+    if (isLoaded &&
+        fromIndex in 0 until exoPlayer.mediaItemCount &&
+        toIndex in 0 until exoPlayer.mediaItemCount
+    ) {
+        exoPlayer.moveMediaItem(fromIndex, toIndex)
+    }
 }
 
 @Composable
@@ -171,6 +196,362 @@ fun whiteTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
     focusedPlaceholderColor = Color(0xFF94A3B8),
     unfocusedPlaceholderColor = Color(0xFF94A3B8)
 )
+
+@Composable
+fun DraggableMediaItemsColumn(
+    context: Context,
+    items: List<MediaItemModel>,
+    currentMediaKey: String?,
+    favoriteKeys: Set<String> = emptySet(),
+    dragEnabled: Boolean = true,
+    showActionButtons: Boolean = true,
+    isPlaylistMode: Boolean = false,
+    onItemClick: (MediaItemModel) -> Unit = {},
+    onToggleFavorite: ((MediaItemModel) -> Unit)? = null,
+    onAddToPlaylist: ((MediaItemModel) -> Unit)? = null,
+    onRemoveFromPlaylist: ((MediaItemModel) -> Unit)? = null,
+    onMoveItem: (oldKeys: List<String>, fromIndex: Int, toIndex: Int) -> Unit,
+    onReorderFinished: (orderedItems: List<MediaItemModel>) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val listState = rememberLazyListState()
+    var localItems by remember { mutableStateOf(items) }
+    var draggingKey by remember { mutableStateOf<String?>(null) }
+    var draggingOffsetY by remember { mutableFloatStateOf(0f) }
+
+    val latestOnMoveItem by rememberUpdatedState(onMoveItem)
+    val latestOnReorderFinished by rememberUpdatedState(onReorderFinished)
+    val latestDragEnabled by rememberUpdatedState(dragEnabled)
+
+    LaunchedEffect(items, draggingKey) {
+        if (draggingKey == null) {
+            localItems = items
+        }
+    }
+
+    fun trySwap(key: String) {
+        val currentInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key } ?: return
+        val centerY = currentInfo.offset + currentInfo.size / 2f + draggingOffsetY
+        val targetInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { other ->
+            other.key != key && centerY >= other.offset && centerY <= other.offset + other.size
+        } ?: return
+
+        val fromIdx = currentInfo.index
+        val toIdx = targetInfo.index
+        if (fromIdx !in localItems.indices || toIdx !in localItems.indices || fromIdx == toIdx) return
+
+        val oldKeys = localItems.map { mediaItemKey(it) }
+        val firstIdx = listState.firstVisibleItemIndex
+        val firstOffset = listState.firstVisibleItemScrollOffset
+
+        localItems = localItems.toMutableList().apply {
+            add(toIdx, removeAt(fromIdx))
+        }
+        draggingOffsetY -= (targetInfo.offset - currentInfo.offset)
+
+        if (fromIdx == firstIdx || toIdx == firstIdx) {
+            listState.requestScrollToItem(firstIdx, firstOffset)
+        }
+        latestOnMoveItem(oldKeys, fromIdx, toIdx)
+    }
+
+    LaunchedEffect(draggingKey) {
+        while (draggingKey != null) {
+            val key = draggingKey ?: break
+            val info = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+            if (info != null) {
+                val top = info.offset + draggingOffsetY
+                val bottom = top + info.size
+                val viewportStart = listState.layoutInfo.viewportStartOffset
+                val viewportEnd = listState.layoutInfo.viewportEndOffset
+                val scrollDelta = when {
+                    top < viewportStart + 48f && listState.canScrollBackward -> -14f
+                    bottom > viewportEnd - 48f && listState.canScrollForward -> 14f
+                    else -> 0f
+                }
+                if (scrollDelta != 0f) {
+                    val consumed = listState.scrollBy(scrollDelta)
+                    if (consumed != 0f) {
+                        draggingOffsetY += consumed
+                        trySwap(key)
+                    }
+                }
+            }
+            delay(16L)
+        }
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
+            modifier = modifier.pointerInput(listState) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { offset ->
+                        if (!latestDragEnabled) return@detectDragGesturesAfterLongPress
+                        val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                            offset.y.toInt() in info.offset..(info.offset + info.size)
+                        }
+                        if (hit != null) {
+                            draggingKey = hit.key as? String
+                            draggingOffsetY = 0f
+                        }
+                    },
+                    onDragEnd = {
+                        if (draggingKey != null) {
+                            draggingKey = null
+                            draggingOffsetY = 0f
+                            latestOnReorderFinished(localItems)
+                        }
+                    },
+                    onDragCancel = {
+                        if (draggingKey != null) {
+                            draggingKey = null
+                            draggingOffsetY = 0f
+                            latestOnReorderFinished(localItems)
+                        }
+                    },
+                    onDrag = { change, dragAmount ->
+                        if (!latestDragEnabled) return@detectDragGesturesAfterLongPress
+                        val key = draggingKey ?: return@detectDragGesturesAfterLongPress
+                        change.consume()
+                        draggingOffsetY += dragAmount.y
+                        trySwap(key)
+                    }
+                )
+            }
+        ) {
+            itemsIndexed(localItems, key = { _, item -> mediaItemKey(item) }) { _, item ->
+                val key = mediaItemKey(item)
+                val isDragging = key == draggingKey
+                val isSelected = key == currentMediaKey
+                val isFavorite = key in favoriteKeys
+
+                Surface(
+                    color = when {
+                        isDragging -> Color(0xFF174B87)
+                        isSelected -> Color(0xB3133B6E)
+                        else -> Color(0x660B2242)
+                    },
+                    tonalElevation = if (isDragging) 10.dp else 0.dp,
+                    shadowElevation = if (isDragging) 8.dp else 0.dp,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (isDragging) 1f else 0f)
+                        .graphicsLayer {
+                            translationY = if (isDragging) draggingOffsetY else 0f
+                            scaleX = if (isDragging) 1.02f else 1f
+                            scaleY = if (isDragging) 1.02f else 1f
+                        }
+                        .clickable(enabled = draggingKey == null) {
+                            onItemClick(item)
+                        }
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = if (showActionButtons) 10.dp else 8.dp)
+                    ) {
+                        SongArtworkView(
+                            context = context,
+                            uri = item.uri,
+                            size = if (showActionButtons) 56.dp else 44.dp,
+                            cornerRadius = if (showActionButtons) 12.dp else 10.dp,
+                            isVideo = item.isVideo
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = item.title,
+                                style = if (showActionButtons) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF8FAFC),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Start
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = if (item.isVideo) Icons.Default.Movie else Icons.Default.MusicNote,
+                                    contentDescription = null,
+                                    tint = Color(0xFF7DD3FC),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "${item.folderName} • ${formatTimeMs(item.durationMs)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFF94A3B8),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (showActionButtons) {
+                            if (isPlaylistMode && onRemoveFromPlaylist != null) {
+                                IconButton(
+                                    onClick = { onRemoveFromPlaylist(item) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.DeleteOutline,
+                                        contentDescription = "إزالة من القائمة",
+                                        tint = Color(0xFFF87171)
+                                    )
+                                }
+                            } else if (onAddToPlaylist != null) {
+                                IconButton(
+                                    onClick = { onAddToPlaylist(item) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                        contentDescription = "إضافة لقائمة",
+                                        tint = Color(0xFF7DD3FC)
+                                    )
+                                }
+                            }
+
+                            if (onToggleFavorite != null) {
+                                IconButton(
+                                    onClick = { onToggleFavorite(item) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        contentDescription = "مفضلة",
+                                        tint = if (isFavorite) Color(0xFFF43F5E) else Color(0xFF94A3B8)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (dragEnabled) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(width = 36.dp, height = 46.dp)
+                                    .pointerInput(key) {
+                                        detectDragGestures(
+                                            onDragStart = {
+                                                draggingKey = key
+                                                draggingOffsetY = 0f
+                                            },
+                                            onDragEnd = {
+                                                if (draggingKey == key) {
+                                                    draggingKey = null
+                                                    draggingOffsetY = 0f
+                                                    latestOnReorderFinished(localItems)
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                if (draggingKey == key) {
+                                                    draggingKey = null
+                                                    draggingOffsetY = 0f
+                                                    latestOnReorderFinished(localItems)
+                                                }
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                if (draggingKey == key) {
+                                                    draggingOffsetY += dragAmount.y
+                                                    trySwap(key)
+                                                }
+                                            }
+                                        )
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DragHandle,
+                                    contentDescription = "اسحب لإعادة الترتيب",
+                                    tint = if (isDragging) Color(0xFF38BDF8) else Color(0xFFCBD5E1)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ReorderPlaylistDialog(
+    context: Context,
+    playlist: PlaylistModel,
+    allMedia: List<MediaItemModel>,
+    exoPlayer: Player?,
+    onPlaylistsChanged: (List<PlaylistModel>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val mediaByKey = remember(allMedia) {
+        allMedia.associateBy { mediaItemKey(it) }
+    }
+    val playlistItems = remember(playlist, mediaByKey) {
+        playlist.itemKeys.mapNotNull { mediaByKey[it] }
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = Color(0xFF0C2342),
+            titleContentColor = Color(0xFFF8FAFC),
+            textContentColor = Color(0xFFE2E8F0),
+            title = {
+                Text(
+                    text = "ترتيب: ${playlist.name}",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "اسحب من علامة ≡ للأعلى أو الأسفل لتغيير ترتيب التشغيل",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF7DD3FC)
+                    )
+                    if (playlistItems.isEmpty()) {
+                        Text(
+                            text = "لا توجد ملفات في هذه القائمة",
+                            color = Color(0xFF94A3B8),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    } else {
+                        DraggableMediaItemsColumn(
+                            context = context,
+                            items = playlistItems,
+                            currentMediaKey = exoPlayer?.currentMediaItem?.mediaId,
+                            dragEnabled = true,
+                            showActionButtons = false,
+                            onMoveItem = { oldKeys, fromIdx, toIdx ->
+                                syncQueueMoveInPlayer(exoPlayer, oldKeys, fromIdx, toIdx)
+                            },
+                            onReorderFinished = { orderedItems ->
+                                val orderedKeys = orderedItems.map { mediaItemKey(it) }
+                                onPlaylistsChanged(
+                                    PlaylistRepository.reorderPlaylistItems(context, playlist.id, orderedKeys)
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(320.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = onDismiss) {
+                    Text("تم")
+                }
+            }
+        )
+    }
+}
 
 private fun parseLyricsFallback(raw: String): List<LyricLine> {
     val parsed = runCatching { LyricsParser.parse(raw) }.getOrDefault(emptyList())
@@ -474,11 +855,29 @@ fun AddToPlaylistDialog(
     context: Context,
     item: MediaItemModel,
     playlists: List<PlaylistModel>,
+    allMedia: List<MediaItemModel> = emptyList(),
+    exoPlayer: Player? = null,
     onPlaylistsChanged: (List<PlaylistModel>) -> Unit,
     onDismiss: () -> Unit
 ) {
     var newPlaylistName by remember { mutableStateOf("") }
+    var reorderTargetPlaylistId by remember { mutableStateOf<String?>(null) }
     val itemKey = mediaItemKey(item)
+
+    val reorderTarget = remember(playlists, reorderTargetPlaylistId) {
+        playlists.firstOrNull { it.id == reorderTargetPlaylistId }
+    }
+
+    if (reorderTarget != null) {
+        ReorderPlaylistDialog(
+            context = context,
+            playlist = reorderTarget,
+            allMedia = allMedia,
+            exoPlayer = exoPlayer,
+            onPlaylistsChanged = onPlaylistsChanged,
+            onDismiss = { reorderTargetPlaylistId = null }
+        )
+    }
 
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         AlertDialog(
@@ -541,7 +940,7 @@ fun AddToPlaylistDialog(
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(200.dp),
+                                .height(220.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             itemsIndexed(playlists, key = { _, pl -> pl.id }) { _, pl ->
@@ -561,7 +960,7 @@ fun AddToPlaylistDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
                                     ) {
                                         Checkbox(
                                             checked = isAdded,
@@ -584,6 +983,18 @@ fun AddToPlaylistDialog(
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = Color(0xFF94A3B8)
                                             )
+                                        }
+                                        if (pl.itemKeys.size >= 2 && allMedia.isNotEmpty()) {
+                                            IconButton(
+                                                onClick = { reorderTargetPlaylistId = pl.id },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DragHandle,
+                                                    contentDescription = "ترتيب القائمة",
+                                                    tint = Color(0xFF7DD3FC)
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -614,7 +1025,8 @@ fun FullPlayerScreen(
     onPlayPrevious: () -> Unit,
     onPlayNext: () -> Unit,
     onClosePlayer: () -> Unit,
-    onBackToList: () -> Unit
+    onBackToList: () -> Unit,
+    allMedia: List<MediaItemModel> = emptyList()
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -661,6 +1073,8 @@ fun FullPlayerScreen(
             context = context,
             item = item,
             playlists = playlists,
+            allMedia = allMedia,
+            exoPlayer = exoPlayer,
             onPlaylistsChanged = { playlists = it },
             onDismiss = { showPlaylistDialog = false }
         )
