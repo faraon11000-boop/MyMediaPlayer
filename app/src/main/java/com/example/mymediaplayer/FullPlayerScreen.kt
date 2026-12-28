@@ -202,12 +202,10 @@ fun DraggableMediaItemsColumn(
     context: Context,
     items: List<MediaItemModel>,
     currentMediaKey: String?,
-    favoriteKeys: Set<String> = emptySet(),
     dragEnabled: Boolean = true,
     showActionButtons: Boolean = true,
     isPlaylistMode: Boolean = false,
     onItemClick: (MediaItemModel) -> Unit = {},
-    onToggleFavorite: ((MediaItemModel) -> Unit)? = null,
     onAddToPlaylist: ((MediaItemModel) -> Unit)? = null,
     onRemoveFromPlaylist: ((MediaItemModel) -> Unit)? = null,
     onMoveItem: (oldKeys: List<String>, fromIndex: Int, toIndex: Int) -> Unit,
@@ -326,7 +324,6 @@ fun DraggableMediaItemsColumn(
                 val key = mediaItemKey(item)
                 val isDragging = key == draggingKey
                 val isSelected = key == currentMediaKey
-                val isFavorite = key in favoriteKeys
 
                 Surface(
                     color = when {
@@ -353,16 +350,16 @@ fun DraggableMediaItemsColumn(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = if (showActionButtons) 10.dp else 8.dp)
+                            .padding(horizontal = 8.dp, vertical = if (showActionButtons) 9.dp else 8.dp)
                     ) {
                         SongArtworkView(
                             context = context,
                             uri = item.uri,
-                            size = if (showActionButtons) 56.dp else 44.dp,
-                            cornerRadius = if (showActionButtons) 12.dp else 10.dp,
+                            size = if (showActionButtons) 52.dp else 44.dp,
+                            cornerRadius = if (showActionButtons) 11.dp else 10.dp,
                             isVideo = item.isVideo
                         )
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = item.title,
@@ -395,7 +392,7 @@ fun DraggableMediaItemsColumn(
                             if (isPlaylistMode && onRemoveFromPlaylist != null) {
                                 IconButton(
                                     onClick = { onRemoveFromPlaylist(item) },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DeleteOutline,
@@ -406,25 +403,12 @@ fun DraggableMediaItemsColumn(
                             } else if (onAddToPlaylist != null) {
                                 IconButton(
                                     onClick = { onAddToPlaylist(item) },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.size(32.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
                                         contentDescription = "إضافة لقائمة",
                                         tint = Color(0xFF7DD3FC)
-                                    )
-                                }
-                            }
-
-                            if (onToggleFavorite != null) {
-                                IconButton(
-                                    onClick = { onToggleFavorite(item) },
-                                    modifier = Modifier.size(34.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                        contentDescription = "مفضلة",
-                                        tint = if (isFavorite) Color(0xFFF43F5E) else Color(0xFF94A3B8)
                                     )
                                 }
                             }
@@ -434,7 +418,7 @@ fun DraggableMediaItemsColumn(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(width = 36.dp, height = 46.dp)
+                                    .size(width = 32.dp, height = 44.dp)
                                     .pointerInput(key) {
                                         detectDragGestures(
                                             onDragStart = {
@@ -1026,7 +1010,9 @@ fun FullPlayerScreen(
     onPlayNext: () -> Unit,
     onClosePlayer: () -> Unit,
     onBackToList: () -> Unit,
-    allMedia: List<MediaItemModel> = emptyList()
+    allMedia: List<MediaItemModel> = emptyList(),
+    isFavorite: Boolean = false,
+    onToggleFavorite: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
@@ -1088,7 +1074,7 @@ fun FullPlayerScreen(
                 modifier = Modifier.fillMaxSize()
             )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -1112,6 +1098,15 @@ fun FullPlayerScreen(
                 }
                 IconButton(onClick = onPlayNext) {
                     Icon(Icons.Default.SkipNext, contentDescription = "التالي", tint = Color(0xFF7DD3FC))
+                }
+                if (onToggleFavorite != null) {
+                    IconButton(onClick = onToggleFavorite) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = "مفضلة",
+                            tint = if (isFavorite) Color(0xFFF43F5E) else Color.White
+                        )
+                    }
                 }
                 IconButton(onClick = { showTimerDialog = true }) {
                     Icon(
@@ -1219,19 +1214,22 @@ fun FullPlayerScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        IconButton(onClick = onBackToList) {
+                        IconButton(
+                            onClick = onBackToList,
+                            modifier = Modifier.size(38.dp)
+                        ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "رجوع", tint = Color(0xFF7DD3FC))
                         }
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             TextButton(
                                 onClick = { showTimerDialog = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Timer,
@@ -1247,10 +1245,26 @@ fun FullPlayerScreen(
                                 )
                             }
 
-                            IconButton(onClick = {
-                                playlists = PlaylistRepository.loadPlaylists(context)
-                                showPlaylistDialog = true
-                            }) {
+                            if (onToggleFavorite != null) {
+                                IconButton(
+                                    onClick = onToggleFavorite,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                        contentDescription = "مفضلة",
+                                        tint = if (isFavorite) Color(0xFFF43F5E) else Color(0xFFCBD5E1)
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    playlists = PlaylistRepository.loadPlaylists(context)
+                                    showPlaylistDialog = true
+                                },
+                                modifier = Modifier.size(38.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
                                     contentDescription = "إضافة لقائمة",
@@ -1258,7 +1272,10 @@ fun FullPlayerScreen(
                                 )
                             }
 
-                            IconButton(onClick = onClosePlayer) {
+                            IconButton(
+                                onClick = onClosePlayer,
+                                modifier = Modifier.size(38.dp)
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "إغلاق المشغل",
