@@ -21,18 +21,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
@@ -66,6 +63,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -88,15 +86,9 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionCommand
 import kotlinx.coroutines.delay
-import java.util.Locale
 
 private enum class BottomTab {
     SONGS, VIDEOS, FOLDERS, PLAYLISTS, FAVORITES
-}
-
-private fun formatDuration(ms: Long): String {
-    val totalSec = ms.coerceAtLeast(0L) / 1000L
-    return String.format(Locale.US, "%02d:%02d", totalSec / 60L, totalSec % 60L)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -117,6 +109,7 @@ fun MainScreen(
     var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var isSearchOpen by remember { mutableStateOf(false) }
+    var folderOrderVersion by remember { mutableIntStateOf(0) }
 
     var currentMediaKey by remember { mutableStateOf(exoPlayer.currentMediaItem?.mediaId) }
     var isPlaying by remember { mutableStateOf(exoPlayer.isPlaying) }
@@ -251,13 +244,30 @@ fun MainScreen(
             .toSortedMap(String.CASE_INSENSITIVE_ORDER)
     }
 
-    val filteredMedia = remember(allMedia, bottomTab, selectedFolder, selectedPlaylist, searchQuery, favoriteKeys, mediaByKey) {
+    val filteredMedia = remember(
+        allMedia,
+        bottomTab,
+        selectedFolder,
+        selectedPlaylist,
+        searchQuery,
+        favoriteKeys,
+        mediaByKey,
+        folderOrderVersion
+    ) {
         val baseList = when (bottomTab) {
             BottomTab.SONGS -> allMedia.filter { !it.isVideo }
             BottomTab.VIDEOS -> allMedia.filter { it.isVideo }
             BottomTab.FOLDERS -> {
-                if (selectedFolder == null) emptyList()
-                else allMedia.filter { it.folderName == selectedFolder }
+                val folder = selectedFolder
+                if (folder == null) {
+                    emptyList()
+                } else {
+                    FolderOrderRepository.sortItemsForFolder(
+                        context = context,
+                        folderName = folder,
+                        items = allMedia.filter { it.folderName == folder }
+                    )
+                }
             }
             BottomTab.PLAYLISTS -> {
                 selectedPlaylist?.itemKeys?.mapNotNull { mediaByKey[it] } ?: emptyList()
@@ -292,6 +302,8 @@ fun MainScreen(
             context = context,
             item = target,
             playlists = playlists,
+            allMedia = allMedia,
+            exoPlayer = exoPlayer,
             onPlaylistsChanged = { playlists = it },
             onDismiss = { playlistTargetItem = null }
         )
@@ -387,7 +399,8 @@ fun MainScreen(
             onPlayPrevious = ::playPreviousTrack,
             onPlayNext = ::playNextTrack,
             onClosePlayer = ::closePlayerAndNotification,
-            onBackToList = { showFullPlayer = false }
+            onBackToList = { showFullPlayer = false },
+            allMedia = allMedia
         )
         return
     }
@@ -455,7 +468,7 @@ fun MainScreen(
                                             textAlign = TextAlign.Start
                                         )
                                         Text(
-                                            text = "${formatDuration(currentPositionMs)} / ${formatDuration(currentItem.durationMs)}",
+                                            text = "${formatTimeMs(currentPositionMs)} / ${formatTimeMs(currentItem.durationMs)}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color(0xFF94A3B8)
                                         )
@@ -947,116 +960,62 @@ fun MainScreen(
                         }
                     }
                 } else {
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        LazyColumn(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            contentPadding = PaddingValues(bottom = 12.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            itemsIndexed(filteredMedia, key = { _, item -> mediaItemKey(item) }) { _, item ->
-                                val key = mediaItemKey(item)
-                                val isSelected = key == currentMediaKey
-                                val isFavorite = key in favoriteKeys
+                    val isInsidePlaylist = bottomTab == BottomTab.PLAYLISTS && selectedPlaylist != null
+                    val isInsideFolderSequential = bottomTab == BottomTab.FOLDERS && selectedFolder != null && !isShuffleEnabled
+                    val canReorder = searchQuery.isBlank() && (isInsidePlaylist || isInsideFolderSequential)
 
-                                Surface(
-                                    color = if (isSelected) Color(0xB3133B6E) else Color(0x660B2242),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            playQueue(filteredMedia, item, openFull = true)
-                                        }
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(10.dp)
-                                    ) {
-                                        SongArtworkView(
-                                            context = context,
-                                            uri = item.uri,
-                                            size = 56.dp,
-                                            cornerRadius = 12.dp,
-                                            isVideo = item.isVideo
-                                        )
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = item.title,
-                                                style = MaterialTheme.typography.bodyLarge,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = Color(0xFFF8FAFC),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                textAlign = TextAlign.Start
-                                            )
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    imageVector = if (item.isVideo) Icons.Default.Movie else Icons.Default.MusicNote,
-                                                    contentDescription = null,
-                                                    tint = Color(0xFF7DD3FC),
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = "${item.folderName} • ${formatDuration(item.durationMs)}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = Color(0xFF94A3B8),
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-
-                                        if (bottomTab == BottomTab.PLAYLISTS && selectedPlaylist != null) {
-                                            IconButton(
-                                                onClick = {
-                                                    playlists = PlaylistRepository.removeItemFromPlaylist(
-                                                        context,
-                                                        selectedPlaylist.id,
-                                                        key
-                                                    )
-                                                },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.DeleteOutline,
-                                                    contentDescription = "إزالة من القائمة",
-                                                    tint = Color(0xFFF87171)
-                                                )
-                                            }
-                                        } else {
-                                            IconButton(
-                                                onClick = {
-                                                    playlists = PlaylistRepository.loadPlaylists(context)
-                                                    playlistTargetItem = item
-                                                },
-                                                modifier = Modifier.size(36.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
-                                                    contentDescription = "إضافة لقائمة",
-                                                    tint = Color(0xFF7DD3FC)
-                                                )
-                                            }
-                                        }
-
-                                        IconButton(
-                                            onClick = { toggleFavorite(item) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                                                contentDescription = "مفضلة",
-                                                tint = if (isFavorite) Color(0xFFF43F5E) else Color(0xFF94A3B8)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    if (canReorder && filteredMedia.size >= 2) {
+                        Text(
+                            text = "اسحب من علامة ≡ أو اضغط مطولاً لتغيير ترتيب التشغيل",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF7DD3FC),
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
                     }
+
+                    DraggableMediaItemsColumn(
+                        context = context,
+                        items = filteredMedia,
+                        currentMediaKey = currentMediaKey,
+                        favoriteKeys = favoriteKeys,
+                        dragEnabled = canReorder,
+                        showActionButtons = true,
+                        isPlaylistMode = isInsidePlaylist,
+                        onItemClick = { item ->
+                            playQueue(filteredMedia, item, openFull = true)
+                        },
+                        onToggleFavorite = ::toggleFavorite,
+                        onAddToPlaylist = { item ->
+                            playlists = PlaylistRepository.loadPlaylists(context)
+                            playlistTargetItem = item
+                        },
+                        onRemoveFromPlaylist = { item ->
+                            selectedPlaylist?.let { pl ->
+                                playlists = PlaylistRepository.removeItemFromPlaylist(
+                                    context,
+                                    pl.id,
+                                    mediaItemKey(item)
+                                )
+                            }
+                        },
+                        onMoveItem = { oldKeys, fromIdx, toIdx ->
+                            syncQueueMoveInPlayer(exoPlayer, oldKeys, fromIdx, toIdx)
+                        },
+                        onReorderFinished = { orderedItems ->
+                            val orderedKeys = orderedItems.map { mediaItemKey(it) }
+                            if (isInsidePlaylist && selectedPlaylist != null) {
+                                playlists = PlaylistRepository.reorderPlaylistItems(
+                                    context,
+                                    selectedPlaylist.id,
+                                    orderedKeys
+                                )
+                            } else if (bottomTab == BottomTab.FOLDERS && selectedFolder != null) {
+                                FolderOrderRepository.saveOrder(context, selectedFolder!!, orderedKeys)
+                                folderOrderVersion += 1
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
         }
